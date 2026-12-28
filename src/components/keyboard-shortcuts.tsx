@@ -63,6 +63,18 @@ export default function KeyboardShortcuts() {
         case 'p':
           setPlayback(flip);
           break;
+        case 'arrowleft':
+          mapBus.look?.(-15, 0, true);
+          break;
+        case 'arrowright':
+          mapBus.look?.(15, 0, true);
+          break;
+        case 'arrowup':
+          mapBus.look?.(0, -8, true);
+          break;
+        case 'arrowdown':
+          mapBus.look?.(0, 8, true);
+          break;
         case 'l':
           setLabels(flip);
           break;

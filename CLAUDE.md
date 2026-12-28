@@ -56,6 +56,12 @@ Icons live in `src/lib/aircraft.ts`: `classify(type, category)` maps ICAO type c
 
 Terrain (`showTerrainAtom`, and always in the cockpit) drapes the map over open Terrarium elevation tiles, adds hill shading and extrudes building footprints where the basemap has them. **Cockpit view** (`cockpitAtom`, key V) runs its own animation-frame loop: the camera is placed at the selected aircraft's position and real altitude with `calculateCameraOptionsFromTo`, looking along its track; map gestures are off, `centerClampedToGround` is off, the side panels are hidden (`ui-overlay.tsx`) and `cockpit-hud.tsx` shows the instruments.
 
+In the cockpit the view can be turned (drag, arrow keys, the HUD presets; `mapBus.look`). Flat icons are hidden there; instead `rebuildAir3d()` draws each nearby aircraft as a fill-extrusion slab with a tail fin at its real height on a thin pole, scaled up with distance. The same layer appears on the normal map once it is tilted past 40° and zoomed in.
+
+**Winds** (`src/lib/winds.ts`): Open-Meteo, free and called from the browser. The Layers menu draws arrows at the 250 hPa level (about 34,000 ft) on a lattice snapped to fixed steps so panning reuses the cache; the aircraft panel shows the wind at the aircraft's own height and its head or tailwind. Each location in a request counts against Open-Meteo's fair-use limit, so keep requests on the lattice and cached.
+
+**Airport board** (`airport-board.tsx`, `src/lib/routes.ts`): arrivals and departures inferred from live positions near the airport, with origin and destination from adsbdb by callsign (three lookups at a time, cached). A known route that names a different airport removes the flight from the board; there is no schedule data, so nothing far away appears.
+
 The **Overhead** tab (`src/lib/overhead.ts`) lists aircraft above the visitor's location with the compass direction and angle to look.
 
 The overlay talks to the map only through atoms and `src/lib/map-bus.ts` (zoom, reset north).

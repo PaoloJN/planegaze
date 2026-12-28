@@ -19,6 +19,7 @@ import {
 } from '@/lib/aircraft';
 import { DEG, destination } from '@/lib/geo';
 import { mapBus } from '@/lib/map-bus';
+import { windGrid } from '@/lib/winds';
 import {
   MAP_GLYPHS,
   ESTIMATE_MAX_S,
@@ -38,6 +39,7 @@ import {
   cockpitAtom,
   colorByAltitudeAtom,
   showTerrainAtom,
+  showWindsAtom,
   englishNamesAtom,
   showAirspaceAtom,
   showHeatmapAtom,
@@ -85,6 +87,8 @@ const OWN_LAYERS = new Set([
   'airspace',
   'hillshade',
   'buildings-3d',
+  'air3d',
+  'winds',
 ]);
 
 function styleFor(key: MapStyleKey): string | maplibregl.StyleSpecification {
@@ -177,6 +181,57 @@ function advance(p: Plane, nowS: number) {
   p.calt = alt;
 }
 
+/** Wingspan in metres, roughly, per icon class; drives the size of the 3D aircraft. */
+const SPAN_M: Record<AircraftClass, number> = {
+  heavy: 68,
+  wide: 60,
+  narrow: 36,
+  regional: 28,
+  bizjet: 20,
+  turboprop: 27,
+  fighter: 12,
+  heli: 14,
+  unknown: 30,
+  light: 11,
+  glider: 16,
+  balloon: 18,
+  ground: 6,
+};
+
+/** Half of a plan-view airliner, nose up, wingspan 1; mirrored to make the outline. */
+const HALF_OUTLINE: [number, number][] = [
+  [0, 0.52],
+  [0.05, 0.38],
+  [0.05, 0.1],
+  [0.5, -0.1],
+  [0.5, -0.18],
+  [0.05, -0.06],
+  [0.04, -0.36],
+  [0.18, -0.46],
+  [0.18, -0.52],
+  [0, -0.47],
+];
+const OUTLINE: [number, number][] = [
+  ...HALF_OUTLINE,
+  ...HALF_OUTLINE.slice(1, -1)
+    .reverse()
+    .map(([x, y]) => [-x, y] as [number, number]),
+];
+
+/** The outline as a ring of [lon, lat], `span` metres wide, pointing along `track`. */
+function outlineRing(lat: number, lon: number, track: number, span: number): [number, number][] {
+  const sin = Math.sin(track * DEG);
+  const cos = Math.cos(track * DEG);
+  const perLon = METERS_PER_DEG * Math.max(Math.cos(lat * DEG), 0.01);
+  const ring = OUTLINE.map(([x, y]): [number, number] => {
+    const east = (x * cos + y * sin) * span;
+    const north = (-x * sin + y * cos) * span;
+    return [lon + east / perLon, lat + north / METERS_PER_DEG];
+  });
+  ring.push(ring[0]);
+  return ring;
+}
+
 /** Keep a line continuous across the antimeridian by letting longitude run past ±180. */
 function unwrap(lon: number, previous: number) {
   while (lon - previous > 180) lon -= 360;
@@ -224,6 +279,7 @@ type MapApi = {
   setEnglishNames: (on: boolean) => void;
   setUser: (lat: number, lon: number) => void;
   setTerrain: (on: boolean) => void;
+  setWinds: (on: boolean) => void;
   setCockpit: (on: boolean) => void;
 };
 
@@ -277,6 +333,7 @@ export default function MapView() {
   const englishNames = useAtomValue(englishNamesAtom);
   const cockpit = useAtomValue(cockpitAtom);
   const showTerrain = useAtomValue(showTerrainAtom);
+  const showWinds = useAtomValue(showWindsAtom);
   const selectAirport = useSetAtom(selectAirportAtom);
 
   const setSelectedPlane = useSetAtom(setSelectedPlaneAtom);
@@ -348,6 +405,8 @@ export default function MapView() {
     let contextLost = false;
     let lastHeat = 0;
     let airspaceOn = false;
+    let windsOn = false;
+    let windsTimer: ReturnType<typeof setTimeout> | null = null;
 
     function priority(p: Plane) {
       let v = prio.get(p.hex);
@@ -444,6 +503,32 @@ export default function MapView() {
       if (!map.hasImage('airport-dot')) {
         map.addImage('airport-dot', dc.getImageData(0, 0, 28, 28), { pixelRatio: 2 });
       }
+
+      // Wind arrow, drawn pointing north and tinted by speed in the layer.
+      if (!map.hasImage('wind-arrow')) {
+        const arrow = document.createElement('canvas');
+        arrow.width = arrow.height = 48;
+        const ac = arrow.getContext('2d')!;
+        ac.strokeStyle = ac.fillStyle = '#ffffff';
+        ac.lineWidth = 4;
+        ac.lineCap = 'round';
+        ac.beginPath();
+        ac.moveTo(24, 42);
+        ac.lineTo(24, 14);
+        ac.stroke();
+        ac.beginPath();
+        ac.moveTo(24, 4);
+        ac.lineTo(35, 20);
+        ac.lineTo(13, 20);
+        ac.closePath();
+        ac.fill();
+        map.addImage('wind-arrow', ac.getImageData(0, 0, 48, 48), { pixelRatio: 2, sdf: true });
+      }
+      map.addSource('winds', {
+        type: 'geojson',
+        data: EMPTY,
+        attribution: 'Winds: Open-Meteo',
+      });
 
       for (const id of [
         'planes',
@@ -613,6 +698,45 @@ export default function MapView() {
         },
       });
       map.addLayer({
+        id: 'winds',
+        type: 'symbol',
+        source: 'winds',
+        layout: {
+          visibility: windsOn ? 'visible' : 'none',
+          'icon-image': 'wind-arrow',
+          'icon-rotate': ['get', 'to'],
+          'icon-rotation-alignment': 'map',
+          'icon-size': ['interpolate', ['linear'], ['get', 'kt'], 0, 0.55, 60, 0.95, 150, 1.5],
+          'icon-allow-overlap': true,
+          'text-field': ['concat', ['to-string', ['get', 'kt']], ' kt'],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 10,
+          'text-offset': [0, 1.5],
+          'text-anchor': 'top',
+          'text-optional': true,
+        },
+        paint: {
+          // Calm air stays quiet; the jet stream stands out.
+          'icon-color': [
+            'interpolate',
+            ['linear'],
+            ['get', 'kt'],
+            0,
+            '#7c8594',
+            50,
+            '#38bdf8',
+            100,
+            '#facc15',
+            150,
+            '#ef4444',
+          ],
+          'icon-opacity': 0.9,
+          'text-color': '#ffffff',
+          'text-halo-color': 'rgba(0, 0, 0, 0.85)',
+          'text-halo-width': 1.2,
+        },
+      });
+      map.addLayer({
         id: 'trails',
         type: 'line',
         source: 'trails',
@@ -678,6 +802,20 @@ export default function MapView() {
           'circle-stroke-width': 1.5,
         },
       });
+      // Aircraft as slabs at their real height, for tilted views and the cockpit.
+      map.addSource('air3d', { type: 'geojson', data: EMPTY });
+      map.addLayer({
+        id: 'air3d',
+        type: 'fill-extrusion',
+        source: 'air3d',
+        paint: {
+          'fill-extrusion-color': ['get', 'c'],
+          'fill-extrusion-base': ['get', 'b'],
+          'fill-extrusion-height': ['get', 'h'],
+          'fill-extrusion-opacity': 0.92,
+          'fill-extrusion-vertical-gradient': false,
+        },
+      });
       map.addLayer({
         id: 'planes',
         type: 'symbol',
@@ -707,6 +845,7 @@ export default function MapView() {
 
       api.current?.setProjection(initial.current.projection === '3d');
       applyTerrain();
+      if (windsOn) refreshWinds();
       if (initial.current.showWeather) api.current?.setWeather(true);
       if (initial.current.showAirspace) api.current?.setAirspace(true);
       updateNight();
@@ -874,6 +1013,7 @@ export default function MapView() {
       }
       source('planes')?.setData({ type: 'FeatureCollection', features });
       source('trails')?.setData({ type: 'FeatureCollection', features: trails });
+      rebuildAir3d(shown, selected, zoom);
       rebuildSelection(selected);
 
       if (selected && followRef.current && !cockpitRef.current && !map.isMoving()) {
@@ -884,6 +1024,98 @@ export default function MapView() {
           padding: sidePadding(),
         });
       }
+    }
+
+    let air3dShown = false;
+    /**
+     * Flat icons sit on the ground, which reads wrong once the view is tilted. There,
+     * and in the cockpit, each aircraft is also drawn as a slab at its real height on a
+     * thin pole, scaled up so it stays visible at a distance.
+     */
+    function rebuildAir3d(shown: Plane[], selected: Plane | undefined, zoom: number) {
+      const inCockpit = cockpitRef.current && eye;
+      if (!inCockpit && (map.getPitch() < 40 || zoom < 7)) {
+        if (air3dShown) source('air3d')?.setData(EMPTY);
+        air3dShown = false;
+        return;
+      }
+      air3dShown = true;
+      const center = map.getCenter();
+      const fromLat = inCockpit ? eye!.lat : center.lat;
+      const fromLon = inCockpit ? eye!.lon : center.lng;
+      const perLon = METERS_PER_DEG * Math.max(Math.cos(fromLat * DEG), 0.01);
+      // On the map every model is about 30 px wide; in the cockpit it grows with distance.
+      const mapSpan = (78271.5 / 2 ** zoom) * Math.cos(fromLat * DEG) * 30;
+
+      const near: { p: Plane; d: number }[] = [];
+      for (const p of shown) {
+        if (inCockpit && p === selected) continue;
+        const d = Math.hypot(
+          (unwrap(p.clon, fromLon) - fromLon) * perLon,
+          (p.clat - fromLat) * METERS_PER_DEG
+        );
+        if (inCockpit && d > 250_000) continue;
+        near.push({ p, d });
+      }
+      near.sort((a, b) => a.d - b.d);
+
+      const features: GeoJSON.Feature[] = [];
+      for (const { p, d } of near.slice(0, 300)) {
+        const span = inCockpit
+          ? Math.min(Math.max(SPAN_M[p.cls] * 2, d * 0.022), 6000)
+          : Math.max(SPAN_M[p.cls], mapSpan);
+        // Extrusions stand on the terrain, so take the ground's height back off.
+        const base = p.ground ? 0 : Math.max(p.calt - groundAt(p.clon, p.clat), 20);
+        const color = ICON_COLORS[colorKey(p)];
+        features.push({
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: [outlineRing(p.clat, p.clon, p.ctrack, span)] },
+          properties: { c: color, b: base, h: base + span * 0.1 },
+        });
+        // A tail fin, so the model still reads as an aircraft when seen edge-on.
+        const sin = Math.sin(p.ctrack * DEG);
+        const cos = Math.cos(p.ctrack * DEG);
+        const perLonAt = METERS_PER_DEG * Math.max(Math.cos(p.clat * DEG), 0.01);
+        const fin = (
+          [
+            [-0.025, -0.3],
+            [0.025, -0.3],
+            [0.025, -0.5],
+            [-0.025, -0.5],
+            [-0.025, -0.3],
+          ] as const
+        ).map(([x, y]) => [
+          p.clon + ((x * cos + y * sin) * span) / perLonAt,
+          p.clat + ((-x * sin + y * cos) * span) / METERS_PER_DEG,
+        ]);
+        features.push({
+          type: 'Feature',
+          geometry: { type: 'Polygon', coordinates: [fin] },
+          properties: { c: color, b: base, h: base + span * 0.28 },
+        });
+        if (!p.ground) {
+          const half = span * 0.012;
+          const dLat = half / METERS_PER_DEG;
+          const dLon = half / (METERS_PER_DEG * Math.max(Math.cos(p.clat * DEG), 0.01));
+          features.push({
+            type: 'Feature',
+            geometry: {
+              type: 'Polygon',
+              coordinates: [
+                [
+                  [p.clon - dLon, p.clat - dLat],
+                  [p.clon + dLon, p.clat - dLat],
+                  [p.clon + dLon, p.clat + dLat],
+                  [p.clon - dLon, p.clat + dLat],
+                  [p.clon - dLon, p.clat - dLat],
+                ],
+              ],
+            },
+            properties: { c: color, b: 0, h: base },
+          });
+        }
+      }
+      source('air3d')?.setData({ type: 'FeatureCollection', features });
     }
 
     function rebuildSelection(plane: Plane | undefined) {
@@ -1085,6 +1317,7 @@ export default function MapView() {
       const center = map.getCenter();
       flightStore.lensCenter =
         map.getZoom() >= 5 ? { lat: center.lat, lon: center.lng } : null;
+      if (windsOn && !cockpitRef.current) refreshWinds();
       markDirty();
     });
 
@@ -1093,6 +1326,38 @@ export default function MapView() {
       window.innerWidth >= 1024
         ? { left: 360, right: listOpenRef.current ? 460 : 20, top: 70, bottom: 80 }
         : undefined;
+
+    /** Fetch winds for what is in view. Debounced, since every pan would otherwise ask again. */
+    function refreshWinds() {
+      if (windsTimer) clearTimeout(windsTimer);
+      windsTimer = setTimeout(() => {
+        if (disposed || !ready || !windsOn) return;
+        const zoom = map.getZoom();
+        const center = map.getCenter();
+        // A globe has no rectangular bounds, so size the box from the zoom instead.
+        const canvas = map.getCanvas();
+        const lonSpan = Math.min(360, (360 / 2 ** zoom) * (canvas.clientWidth / 512) * 1.1);
+        const latSpan = Math.min(160, lonSpan * (canvas.clientHeight / Math.max(canvas.clientWidth, 1)));
+        windGrid(
+          center.lat - latSpan / 2,
+          center.lat + latSpan / 2,
+          center.lng - lonSpan / 2,
+          center.lng + lonSpan / 2
+        )
+          .then((winds) => {
+            if (disposed || !windsOn) return;
+            source('winds')?.setData({
+              type: 'FeatureCollection',
+              features: winds.map((wind) => ({
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: [wind.lon, wind.lat] },
+                properties: { kt: Math.round(wind.kt), to: (wind.from + 180) % 360 },
+              })),
+            });
+          })
+          .catch((error) => console.warn(error));
+      }, 400);
+    }
 
     /** A sky for tilted views: dusk on the dark maps, daylight on the bright ones. */
     function skyFor(globe: boolean): maplibregl.SkySpecification {
@@ -1128,6 +1393,12 @@ export default function MapView() {
     let cockpitFrame = 0;
     let eye: { lat: number; lon: number; alt: number; heading: number; at: number } | null = null;
     let before: { zoom: number; pitch: number; bearing: number } | null = null;
+    /** Where the head is turned, degrees: yaw right of the nose, and down from straight ahead. */
+    const look = { yaw: 0, down: 0, toYaw: 0, toDown: 0 };
+    const setLook = (yaw: number, down: number) => {
+      look.toYaw = Math.max(-175, Math.min(175, yaw));
+      look.toDown = Math.max(-8, Math.min(70, down));
+    };
     const HANDLERS = ['dragPan', 'dragRotate', 'scrollZoom', 'touchZoomRotate', 'doubleClickZoom', 'keyboard'] as const;
 
     function groundAt(lon: number, lat: number): number {
@@ -1162,12 +1433,18 @@ export default function MapView() {
         eye.heading += ((((plane.ctrack - eye.heading) % 360) + 540) % 360 - 180) * k;
       }
 
+      look.yaw += (look.toYaw - look.yaw) * 0.15;
+      look.down += (look.toDown - look.down) * 0.15;
+
       const ground = groundAt(eye.lon, eye.lat);
       const altitude = Math.max(plane.ground ? 0 : eye.alt, ground + 35);
       const height = altitude - ground;
-      // Look further ahead the higher we are, without asking for more tilt than the map has.
-      const ahead = Math.min(Math.max(height * 6, 2500), height * 9);
-      const target = destination(eye.lat, eye.lon, eye.heading, ahead);
+      // Look further ahead the higher we are, without asking for more tilt than the map
+      // has; turning the head down shortens that distance.
+      const level = Math.atan2(Math.min(Math.max(height * 6, 2500), height * 9), height) / DEG;
+      const tilt = Math.max(12, Math.min(84, level - look.down));
+      const ahead = height * Math.tan(tilt * DEG);
+      const target = destination(eye.lat, eye.lon, eye.heading + look.yaw, ahead);
       try {
         map.jumpTo(
           map.calculateCameraOptionsFromTo(
@@ -1190,6 +1467,12 @@ export default function MapView() {
         if (cockpitFrame) return;
         before ??= { zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() };
         eye = null;
+        look.yaw = look.down = look.toYaw = look.toDown = 0;
+        // The flat icons and their labels sit on the ground; the 3D aircraft replace them.
+        for (const id of ['planes', 'trails', 'selected']) {
+          if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
+        }
+        map.getCanvas().style.cursor = 'grab';
         map.stop();
         map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
         // Otherwise the map pins the view's centre to the ground and moves the camera with it.
@@ -1202,6 +1485,11 @@ export default function MapView() {
       cockpitFrame = 0;
       for (const name of HANDLERS) map[name].enable();
       map.setCenterClampedToGround(true);
+      for (const id of ['planes', 'trails', 'selected']) {
+        if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible');
+      }
+      map.getCanvas().style.cursor = '';
+      eye = null;
       if (!before) return;
       const plane = flightStore.get(selectedRef.current);
       map.easeTo({
@@ -1218,6 +1506,12 @@ export default function MapView() {
     api.current = {
       markDirty,
       setTerrain: () => applyTerrain(),
+      setWinds: (on) => {
+        windsOn = on;
+        if (!ready) return;
+        if (map.getLayer('winds')) map.setLayoutProperty('winds', 'visibility', on ? 'visible' : 'none');
+        if (on) refreshWinds();
+      },
       setCockpit: applyCockpit,
       flyToPlane: (hex) => {
         const plane = flightStore.get(hex);
@@ -1352,6 +1646,34 @@ export default function MapView() {
       },
     };
 
+    // Drag to look around from the cockpit, the way street-level viewers work.
+    let dragFrom: { x: number; y: number; yaw: number; down: number } | null = null;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!cockpitRef.current) return;
+      dragFrom = { x: event.clientX, y: event.clientY, yaw: look.toYaw, down: look.toDown };
+      el.setPointerCapture(event.pointerId);
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (!dragFrom || !cockpitRef.current) return;
+      setLook(
+        dragFrom.yaw - (event.clientX - dragFrom.x) * 0.18,
+        dragFrom.down - (event.clientY - dragFrom.y) * 0.14
+      );
+    };
+    const onPointerUp = () => {
+      dragFrom = null;
+    };
+    const onDoubleClick = () => {
+      if (cockpitRef.current) setLook(0, 0);
+    };
+    el.addEventListener('pointerdown', onPointerDown);
+    el.addEventListener('pointermove', onPointerMove);
+    el.addEventListener('pointerup', onPointerUp);
+    el.addEventListener('pointercancel', onPointerUp);
+    el.addEventListener('dblclick', onDoubleClick);
+    mapBus.look = (yaw, down, relative) =>
+      relative ? setLook(look.toYaw + yaw, look.toDown + down) : setLook(yaw, down);
+
     mapBus.zoomIn = () => map.zoomIn();
     mapBus.zoomOut = () => map.zoomOut();
     mapBus.resetNorth = () => map.easeTo({ bearing: 0, pitch: 0 });
@@ -1392,7 +1714,14 @@ export default function MapView() {
       disposed = true;
       if (timer) clearTimeout(timer);
       if (cockpitFrame) cancelAnimationFrame(cockpitFrame);
+      if (windsTimer) clearTimeout(windsTimer);
       clearInterval(nightTimer);
+      el.removeEventListener('pointerdown', onPointerDown);
+      el.removeEventListener('pointermove', onPointerMove);
+      el.removeEventListener('pointerup', onPointerUp);
+      el.removeEventListener('pointercancel', onPointerUp);
+      el.removeEventListener('dblclick', onDoubleClick);
+      mapBus.look = undefined;
       canvasEl.removeEventListener('webglcontextlost', onContextLost);
       canvasEl.removeEventListener('webglcontextrestored', onContextRestored);
       unsubscribe();
@@ -1426,6 +1755,10 @@ export default function MapView() {
     api.current?.setCockpit(cockpitRef.current);
     if (cockpit) setFollow(false);
   }, [cockpit, selectedHex, setFollow]);
+
+  useEffect(() => {
+    api.current?.setWinds(showWinds);
+  }, [showWinds]);
 
   useEffect(() => {
     terrainRef.current = showTerrain;

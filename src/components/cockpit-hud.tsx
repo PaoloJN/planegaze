@@ -5,6 +5,7 @@ import { XIcon } from 'lucide-react';
 import { useTick } from '@/hooks/use-tick';
 import { flightStore } from '@/lib/flight-store';
 import { compass } from '@/lib/geo';
+import { mapBus } from '@/lib/map-bus';
 import { fmtAlt, fmtSpeed, fmtVrate } from '@/lib/units';
 import { cockpitAtom, selectedPlaneAtom, unitsAtom } from '@/state/atoms';
 
@@ -27,7 +28,7 @@ export default function CockpitHud() {
   ];
 
   return (
-    <div className="absolute top-4 left-1/2 w-[min(560px,calc(100vw-2rem))] -translate-x-1/2">
+    <div className="absolute top-4 left-1/2 w-[min(600px,calc(100vw-2rem))] -translate-x-1/2">
       <div className="bg-background text-muted-foreground rounded-md border p-2">
         <div className="flex items-center gap-3 px-2 pt-1">
           <div className="min-w-0 flex-1">
@@ -50,6 +51,26 @@ export default function CockpitHud() {
             <XIcon className="size-3.5" />
             Leave cockpit
           </button>
+        </div>
+        <div className="mt-2 flex items-center gap-2 px-2 text-xs">
+          <span className="mr-auto truncate">Drag to look around, or use the arrow keys.</span>
+          {(
+            [
+              ['Left window', -90, 6],
+              ['Ahead', 0, 0],
+              ['Down', 0, 45],
+              ['Right window', 90, 6],
+            ] as const
+          ).map(([label, yaw, down]) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => mapBus.look?.(yaw, down)}
+              className="hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 h-7 shrink-0 rounded-md border px-2 font-medium outline-none focus-visible:ring-[3px]"
+            >
+              {label}
+            </button>
+          ))}
         </div>
         <div className="mt-2 grid grid-cols-4 gap-2">
           {readings.map(([label, value]) => (

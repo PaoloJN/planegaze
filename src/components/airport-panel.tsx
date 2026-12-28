@@ -1,9 +1,10 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import useSWR from 'swr';
 import { useAtomValue, useSetAtom } from 'jotai';
-import { RadioIcon, XIcon } from 'lucide-react';
+import { ClipboardListIcon, RadioIcon, XIcon } from 'lucide-react';
+import AirportBoard from '@/components/airport-board';
 import { openRadio, radioUrl } from '@/lib/radio';
 import { useTick } from '@/hooks/use-tick';
 import { airportsByCode, runwayWind, useAirports, useRunways } from '@/lib/airports';
@@ -311,6 +312,7 @@ export default function AirportPanel() {
   const units: Units = useAtomValue(unitsAtom);
   useAirports(); // re-render once the airport list has loaded
   const now = useTick(2000);
+  const [boardOpen, setBoardOpen] = useState(false);
 
   const airport = code ? airportsByCode.get(code) : undefined;
 
@@ -427,6 +429,24 @@ export default function AirportPanel() {
             <RadioIcon className="size-4" />
             Listen to air traffic control
           </a>
+          <button
+            type="button"
+            onClick={() => setBoardOpen(true)}
+            className="text-foreground hover:bg-accent focus-visible:ring-ring/50 mt-2 flex h-9 w-full items-center justify-center gap-2 rounded-md border text-xs font-medium outline-none focus-visible:ring-[3px]"
+          >
+            <ClipboardListIcon className="size-4" />
+            Arrivals and departures board
+          </button>
+          <AirportBoard
+            airport={airport}
+            inbound={traffic.inbound}
+            outbound={traffic.outbound}
+            ground={traffic.ground}
+            units={units}
+            now={now}
+            open={boardOpen}
+            onOpenChange={setBoardOpen}
+          />
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">

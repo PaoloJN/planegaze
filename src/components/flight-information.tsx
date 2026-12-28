@@ -54,6 +54,7 @@ import { flagEmoji } from '@/lib/flags';
 import { mapBus } from '@/lib/map-bus';
 import { useAirports } from '@/lib/airports';
 import { openRadio, radioAirport, radioUrl } from '@/lib/radio';
+import { tailwind, windAt } from '@/lib/winds';
 import { altUnit, altValue, fmtAlt, fmtSpeed, fmtVrate, type Units } from '@/lib/units';
 import { EMERGENCY_SQUAWKS } from '@/lib/constants';
 import { compass, distanceKm, MS_TO_KMH } from '@/lib/geo';
@@ -189,7 +190,9 @@ function RouteBlock({ plane, route }: { plane: Plane; route: FlightRoute }) {
         <span>{Math.round(flown).toLocaleString()} km flown</span>
         <span>
           {!plane.ground && kmh > 150
-            ? `Lands in about ${formatDuration(left / kmh)}`
+            ? `Lands in about ${formatDuration(left / kmh)}, around ${new Date(
+                flightStore.now() + (left / kmh) * 3_600_000
+              ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
             : `${Math.round(left).toLocaleString()} km to go`}
         </span>
       </div>
@@ -284,6 +287,17 @@ function FlightCard({ hex }: { hex: string }) {
   });
 
   const plane = flightStore.get(hex);
+  // Wind where the aircraft is, at its height; the position is rounded so this is asked rarely.
+  const windKey =
+    plane && !plane.ground && !plane.estimated && !flightStore.playback
+      ? ['wind', Math.round(plane.clat * 2) / 2, Math.round(plane.clon * 2) / 2, Math.round(plane.calt / 1500)]
+      : null;
+  const { data: wind } = useSWR(windKey, () => windAt(plane!.clat, plane!.clon, plane!.calt), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+    keepPreviousData: true,
+  });
+  const push = wind && plane ? tailwind(wind, plane.track) : 0;
   const airports = useAirports();
   const radio =
     plane && !plane.estimated && !plane.lost
@@ -426,6 +440,18 @@ function FlightCard({ hex }: { hex: string }) {
             <Tile label="Ground speed" value={fmtSpeed(plane.gs, units)} />
             <Tile label="Vertical rate" value={fmtVrate(plane.vrate, units)} />
             <Tile label="Track" value={`${plane.track.toFixed(1)}° ${compass(plane.track)}`} />
+            {wind && windKey && (
+              <>
+                <Tile
+                  label="Wind at this height"
+                  value={`${Math.round(wind.kt)} kt from ${compass(wind.from)}`}
+                />
+                <Tile
+                  label={push >= 0 ? 'Tailwind' : 'Headwind'}
+                  value={`${Math.abs(Math.round(push))} kt`}
+                />
+              </>
+            )}
             <Tile
               label="Squawk"
               value={

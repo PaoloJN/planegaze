@@ -52,6 +52,7 @@ import {
   showAirspaceAtom,
   showEstimatedAtom,
   showHeatmapAtom,
+  showWindsAtom,
   showGroundAtom,
   showLabelsAtom,
   showListAtom,
@@ -130,6 +131,7 @@ export default function BottomBar() {
   const [altitudeBand, setAltitudeBand] = useAtom(altitudeBandAtom);
   const [callsignFilter, setCallsignFilter] = useAtom(callsignFilterAtom);
   const [showTerrain, setShowTerrain] = useAtom(showTerrainAtom);
+  const [showWinds, setShowWinds] = useAtom(showWindsAtom);
   const [playback, setPlayback] = useAtom(playbackAtom);
   const [cockpit, setCockpit] = useAtom(cockpitAtom);
   const inCockpit = cockpit && Boolean(selectedPlane);
@@ -148,6 +150,7 @@ export default function BottomBar() {
     ['Trails', 'T', showTrails, setShowTrails],
     ['Color by altitude', 'C', colorByAltitude, setColorByAltitude],
     ['Weather radar', 'W', showWeather, setShowWeather],
+    ['Winds at cruise height', '', showWinds, setShowWinds],
     ['Day and night', 'N', showDayNight, setShowDayNight],
     ['Traffic heatmap', 'H', showHeatmap, setShowHeatmap],
     ['Airspace', '', showAirspace, setShowAirspace],

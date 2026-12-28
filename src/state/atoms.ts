@@ -44,6 +44,8 @@ export const altitudeBandAtom = atom<AltitudeBand>('any');
 /** Only draw aircraft whose callsign starts with this (an airline code such as DAL). */
 export const callsignFilterAtom = atom<string>('');
 export const showHeatmapAtom = atom<boolean>(false);
+/** Wind arrows at airliner cruise height (about 34,000 ft). */
+export const showWindsAtom = atom<boolean>(false);
 /** Controlled, restricted and danger areas, from OpenAIP. */
 export const showAirspaceAtom = stored<boolean>('airspace', false);
 /** Notify about starred aircraft taking off or landing, and emergencies. */
