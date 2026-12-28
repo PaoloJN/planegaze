@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" aria-label="Planegaze">
+  <rect width="240" height="240" rx="32" ry="32" fill="#0a0a0a"/>
+  <g transform="translate(36 36) scale(0.7)" fill="#ffffff">
+    <path d="M120 18 L146 108 L226 150 L226 174 L148 152 L141 200 L166 218 L166 232 L120 221 L74 232 L74 218 L99 200 L92 152 L14 174 L14 150 L94 108 Z" />
+  </g>
+</svg>

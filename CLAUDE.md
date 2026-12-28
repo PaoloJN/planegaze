@@ -1,0 +1,77 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Project name is **Planegaze** (working name), a live 3D flight tracker. It started as a copy of Satgaze (`~/Projects/satgaze`) and keeps its look and UI conventions.
+
+## Commands
+
+Package manager is **bun**.
+
+- `bun run dev` — Next.js dev server with Turbopack
+- `bun run build` — production build; lint runs as part of build and **will fail the build on errors**
+- `bun run lint` — `next lint` standalone
+
+There is no test suite.
+
+## Architecture
+
+Single-page Next.js 15 App Router app (`src/app/page.tsx`) that mounts `<MapView />` (the map) and `<UIOverlay />` (the floating chrome, plus the invisible `<FlightFeed />` that owns all polling).
+
+### Where the aircraft live
+
+`src/lib/flight-store.ts` is a plain mutable singleton, **not** Jotai. It holds ~11k `Plane` objects that are mutated in place; the map reads `flightStore.planes` on every rebuild. Jotai atoms (`src/state/atoms.ts`) only hold ICAO hex strings and `storeVersionAtom`, a counter `FlightFeed` bumps (throttled to 2/s) so components re-render. To read a plane in a component: `flightStore.get(hex)` plus `useAtomValue(storeVersionAtom)`.
+
+A plane's `index` changes on every global refresh. Never store an index; store the hex.
+
+### Data sources and their limits (the load-bearing part)
+
+- **OpenSky** (`src/lib/opensky.ts`, `/api/flights`, `/api/track/[hex]`): the only free source of a global snapshot. A global call costs 4 credits; anonymous gets 400/day, a free account 4000/day. `SNAPSHOT_TTL_S` (900 s anonymous, 90 s with `OPENSKY_CLIENT_ID`/`OPENSKY_CLIENT_SECRET`) is derived from that budget and enforced with `unstable_cache`. Do not lower it or add uncached OpenSky calls.
+- **adsb.fi** (`src/lib/adsbfi.ts`, `/api/military`, `/api/nearby`, `/api/aircraft/[hex]`): richer and fresher, but only regional (250 NM radius), no CORS, and limited to 1 request/second. Every call goes through one serialized queue with a per-path cache. Their open data is for non-commercial use.
+- **Planespotters** photos are fetched from the browser in `flight-information.tsx` (their API rejects server requests without a contact User-Agent, and requires the credit + link that is rendered).
+- adsb.lol was evaluated and rejected: 500 requests/day per IP.
+
+- **Sweep** (`src/lib/sweep.ts`): OpenSky's network misses a lot of traffic, and no free API returns the whole world in one call. While viewers are polling `/api/flights`, a background loop walks a 5.5° grid of adsb.fi 250 NM circles (busiest cells first, yielding to interactive requests) and keeps the union. `/api/flights` serves OpenSky + sweep, newest position winning. State lives on `globalThis` because Next bundles routes separately. **This needs a long-lived Node process**; on serverless the loop dies and the feed degrades to OpenSky alone. A receiver feeding adsb.fi would unlock their full-world `/v2/snapshot` and replace the sweep.
+- **Ghosts**: `compose()` drops an OpenSky row older than 4 minutes when adsb.fi has since swept that cell, has real coverage there (5+ aircraft) and did not report the aircraft. Aircraft not heard from for 5 minutes stop being extrapolated and are drawn grey (`STALE_AFTER_S`).
+- **Estimated positions**: `estimate()` in `sweep.ts` keeps the last report of an aircraft that goes quiet at cruise while heading into a cell with no real coverage (fewer than 5 aircraft), and flags the row (`FlightRow[16]`). The client projects it along a great circle (`destination()` in `geo.ts`) for up to `ESTIMATE_MAX_S` (2 h) and draws it dimmed. It ends when the aircraft is heard again or should be in a covered, recently swept cell and is not there. Aircraft that go quiet in covered cells are just waiting for the next sweep and are not estimates. Estimates are excluded from counts, the airport panel and the random pick.
+- **Airports**: `public/data/airports.json` (4,575 large and medium airports with IATA codes) is built from OurAirports by `scripts/build-airports.py`; `src/lib/airports.ts` loads it once. There is no schedule data: the airport panel infers arriving/departing from nearby aircraft's heading and vertical rate.
+- **Airspace**: `/api/airspace/[z]/[x]/[y]` proxies OpenAIP raster tiles so `OPENAIP_API_KEY` stays on the server. Keys live in `.env` (git-ignored): `OPENSKY_CLIENT_ID`, `OPENSKY_CLIENT_SECRET`, `OPENAIP_API_KEY`.
+- **Airport weather**: `/api/metar/[icao]` proxies aviationweather.gov (free, no key, no CORS) with a 5-minute cache. Runways come from the same OurAirports build as the airports (`public/data/runways.json`); `runwayWind()` gives head and crosswind per runway and which end the wind favours.
+- **Notable** (`src/lib/notable.ts`): emergencies, a curated list of rare types, formation flights (pairs within 1.5 km at the same height and heading, found with a grid) and records. Holding and go-arounds come from the history recording below.
+- **adsbdb** (`api.adsbdb.com`, called from the browser in `flight-feed.tsx`): origin/destination by callsign. It is the flight number's usual route, so routes the aircraft is nowhere near are discarded.
+
+- **History** (`src/lib/history.ts`, `/api/history`): every composed feed is recorded, one gzipped frame per 30 s for up to an hour, in memory on `globalThis` (so it only covers the time this server has been up with a viewer). The same recording feeds pattern detection: **holding or circling** (minutes of flying that made no distance good) and **go-arounds** (low and descending near an airport, then climbing without touching down; practice approaches count too). Flags travel as `patterns` in the `/api/flights` payload and land in `flightStore.patterns`, which `notable.ts` reads.
+- **Playback** (`playback-bar.tsx`): sets `flightStore.playback`, a virtual clock. Everything positional must read time through `flightStore.now()` (dead reckoning, staleness, `useTick`), never `Date.now()`. Frames are swapped in with `flightStore.replace()`. While `playbackAtom` is on, `flight-feed.tsx` stops every live poll and alert.
+- **ATC radio**: LiveATC has no API and forbids playing its streams elsewhere (and blocks framing), Broadcastify's catalog API is paid. `src/lib/radio.ts` only opens LiveATC's own page in a small window. Do not embed or proxy their audio without written permission.
+
+`applyGlobal` rebuilds the plane list from a merged snapshot; `applyAdsb` merges adsb.fi aircraft into it. Both keep whichever position is newer, so a cached snapshot never moves a plane backwards. `flightStore` is pinned to `globalThis` so hot reloads don't split it.
+
+### Map (`src/components/map-view.tsx`)
+
+MapLibre GL JS 5 (pinned: v6 ships an ESM worker that needs extra bundler setup). Basemaps are in `MAP_STYLES` (four OpenFreeMap vector styles plus Esri satellite imagery). `setup()` runs on every `style.load`, because switching basemap wipes our sources, layers and images. `localize()` rewrites the basemap's label layers to English names. The 2D/3D switch is `map.setProjection` between `mercator` and `globe`; everything else is shared.
+
+Aircraft are a GeoJSON source drawn by one symbol layer. `rebuild()` runs on a timer set by how many aircraft are in view (50 ms for up to 400, 1 s for the whole world): it dead-reckons every aircraft, culls to the viewport when zoomed in, thins the world view to one aircraft per ~14 px cell (stable, biggest class first), and calls `setData`. Trails, the selected flight's altitude-coloured track and the dashed route line are separate line layers.
+
+Icons live in `src/lib/aircraft.ts`: `classify(type, category)` maps ICAO type codes and ADS-B emitter categories to 13 classes, each with an original silhouette rasterised at startup in every colour (`ac-<class>-<colour>` images). Add a class there and it flows to the icon, the filter groups and the panel label.
+
+Terrain (`showTerrainAtom`, and always in the cockpit) drapes the map over open Terrarium elevation tiles, adds hill shading and extrudes building footprints where the basemap has them. **Cockpit view** (`cockpitAtom`, key V) runs its own animation-frame loop: the camera is placed at the selected aircraft's position and real altitude with `calculateCameraOptionsFromTo`, looking along its track; map gestures are off, `centerClampedToGround` is off, the side panels are hidden (`ui-overlay.tsx`) and `cockpit-hud.tsx` shows the instruments.
+
+The **Overhead** tab (`src/lib/overhead.ts`) lists aircraft above the visitor's location with the compass direction and angle to look.
+
+The overlay talks to the map only through atoms and `src/lib/map-bus.ts` (zoom, reset north).
+
+### Overlay
+
+Laid out after globe.adsbexchange.com (Paolo's reference), in Satgaze's tokens and under our own name: `brand-pill` top-left (counts on map / worldwide), `search` top-centre, `aircraft-table` on the right (virtualised, sortable, rows are whatever `mapBus.onScreen()` reports), `bottom-bar` bottom-centre (List, Layers menu, Filters menu, Map/Globe, then actions) with the camera buttons bottom-right, `flight-information` on the left (tiled detail panel), `plane-tooltip` hover card, `altitude-legend` bottom-left. Deep links are `/?icao=<hex>` (handled in `flight-feed.tsx`). `flight-feed.tsx` also raises alerts: new emergencies, and starred aircraft taking off, landing or leaving coverage (toasts always; system notifications when `alertsAtom` is on, permission is granted and the tab is hidden).
+
+Sizing and type follow Satgaze so the two read as siblings: panels are `bg-background rounded-md border` with `p-2`, controls are h-9 outline buttons, titles `text-sm font-semibold`, everything else `text-xs`. Active states are neutral (`bg-primary text-primary-foreground` or `bg-accent`), not a colour accent; colour is reserved for data (altitude ramp, freshness, military, emergencies). Preferences persist through `atomWithStorage` (`planegaze:*` keys).
+
+### State
+
+Always select through `setSelectedPlaneAtom` (keeps the history stack and clears follow mode on deselect); writing `selectedPlaneAtom` directly desyncs history.
+
+### UI conventions
+
+- shadcn/ui primitives in `src/components/ui/` (configured via `components.json`)
+- Tailwind v4 with `prettier-plugin-tailwindcss` and `eslint-plugin-tailwindcss` — class order is enforced
+- Icons from `lucide-react`
