@@ -2,6 +2,11 @@
 
 Thanks for wanting to help. Planegaze is a small project, so the process is light.
 
+Planegaze is source-available, not open source (see `LICENSE`): the code is public to
+read and learn from, but not to republish or build other projects on. Bug reports,
+ideas and pull requests are welcome all the same. By opening a pull request you agree
+that your contribution can be used in Planegaze under its licence.
+
 ## Setup
 
 ```

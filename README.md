@@ -133,7 +133,7 @@ bun run lint
 bun test
 ```
 
-**Putting it online.** It needs one always-on server. With Docker, on any VPS:
+**How it is hosted.** It needs one always-on server. This is the setup planegaze.com runs on, with Docker on a VPS:
 
 ```bash
 git clone https://github.com/PaoloJN/planegaze && cd planegaze
@@ -188,12 +188,16 @@ bun scripts/build-models.mjs path/to/source-models [path/to/previews]
 
 | Part | License |
 |---|---|
-| Planegaze's own code | [MIT](LICENSE) |
+| Planegaze's own code | [PolyForm Strict 1.0.0](LICENSE): read it, run it for your own noncommercial use; no redistribution, no published copies, no derived works |
 | 3D aircraft models (`public/models`) | GNU GPL, from the FlightGear community. Details in [`public/models/NOTICE.md`](public/models/NOTICE.md) |
 | Aircraft registry, airlines, types (`public/data`) | Open Data Commons Attribution License, from Mictronics |
 | Airports, runways, frequencies (`public/data`) | Public domain, from OurAirports |
 | Live data and audio | Not ours. Each source above has its own terms, and several, adsb.fi in particular, allow non-commercial use only |
 
-If you run your own copy, get your own keys and read those terms. LiveATC's
-permission was given to this project and does not carry over to copies: ask
-them, or remove the player.
+The source is public so you can see how it works and learn from it. It is not
+open source: please do not republish it, deploy a copy, or present it as your
+own work. If you want to do something the licence does not allow, ask.
+
+If you run it for yourself, get your own keys and read the data sources' terms.
+LiveATC's permission was given to this project and does not carry over to
+copies.

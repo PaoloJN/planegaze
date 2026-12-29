@@ -1,6 +1,6 @@
 # 3D aircraft models
 
-The `.glb` files in this folder are **not** covered by the MIT licence of the rest of
+The `.glb` files in this folder are **not** covered by the licence of the rest of
 this repository. They are modified versions of FlightGear community aircraft models and
 are licensed under the **GNU General Public License** (version 2 or later, except where
 noted), as their sources are.
