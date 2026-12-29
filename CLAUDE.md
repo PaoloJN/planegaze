@@ -50,6 +50,14 @@ A plane's `index` changes on every global refresh. Never store an index; store t
 
 `applyGlobal` rebuilds the plane list from a merged snapshot; `applyAdsb` merges adsb.fi aircraft into it. Both keep whichever position is newer, so a cached snapshot never moves a plane backwards. `flightStore` is pinned to `globalThis` so hot reloads don't split it.
 
+### Hosting and abuse limits
+
+Live at https://planegaze.com on one Hetzner Cloud server: `docker compose` runs the app and Caddy (`compose.yml`, `Caddyfile`), with `SITE_ADDRESS` and the keys in the server's `.env`. Deploy with `git pull && docker compose up -d --build` in `/opt/planegaze`; restart Caddy too when the `Caddyfile` changes.
+
+`src/lib/rate-limit.ts` caps requests per visitor per minute on every route that spends a shared quota (`track`, `aircraft`, `nearby`, `airspace`, `history`, `metar`, `taf`), and `track` also has a ceiling for everyone together because each call costs OpenSky credits. Call `limit(request, name, perMinute)` first in any new route that reaches an upstream. The visitor's address comes from `X-Forwarded-For`, which Caddy sets. Security headers live in the `Caddyfile`; there is no Content-Security-Policy yet (the map loads tiles, fonts and workers from many hosts, so it needs care).
+
+Analytics is Cloudflare Web Analytics, one script in `layout.tsx`, production only. The token in it is public by design.
+
 ### Map (`src/components/map-view.tsx`)
 
 MapLibre GL JS 5 (pinned: v6 ships an ESM worker that needs extra bundler setup). Basemaps are in `MAP_STYLES` (four OpenFreeMap vector styles plus Esri satellite imagery). `setup()` runs on every `style.load`, because switching basemap wipes our sources, layers and images. `localize()` rewrites the basemap's label layers to English names. The 2D/3D switch is `map.setProjection` between `mercator` and `globe`; everything else is shared.

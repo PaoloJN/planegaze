@@ -7,6 +7,10 @@
 </p>
 
 <p align="center">
+  <b><a href="https://planegaze.com">planegaze.com</a></b>
+</p>
+
+<p align="center">
   <a href="#what-this-is">What this is</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#where-things-stand">Where things stand</a> ·
@@ -28,7 +32,7 @@
 
 ## What this is
 
-A live flight tracker built by [Paolo Nessim](https://paolonessim.com), a
+A live flight tracker, online at [planegaze.com](https://planegaze.com), built by [Paolo Nessim](https://paolonessim.com), a
 sibling of [Satgaze](https://satgaze.com). It shows about 12,000 aircraft at
 once, anywhere in the world, and lets you:
 
@@ -46,7 +50,7 @@ once, anywhere in the world, and lets you:
 - find what is flying over your own head, and get alerts for aircraft you star,
 - share a link that reopens exactly what you are looking at.
 
-There is no account, no ads and nothing to install.
+There is no account, no ads and nothing to install. Visits are counted with Cloudflare Web Analytics, which sets no cookies.
 
 ## How it works
 
@@ -89,8 +93,8 @@ data source's limits, which are the load-bearing part.
 | Radio | LiveATC audio in the airport panel, with their permission. Channel names are guessed from the airport's frequencies, so some will not exist |
 | Replay | The last hour, as far back as this server has been up with someone watching |
 | Phones | Works, with a simpler layout. Lightly tested |
-| Tests | 62 unit tests for the core helpers. The map and the interface are untested |
-| Hosting | Not online yet |
+| Tests | 67 unit tests for the core helpers. The map and the interface are untested |
+| Hosting | Live at [planegaze.com](https://planegaze.com), on one small Hetzner Cloud server in Germany (2 vCPU, 4 GB), running the Docker setup in this repo behind Caddy |
 
 ## Repository map
 
@@ -137,7 +141,7 @@ cp .env.example .env                      # add the keys
 SITE_ADDRESS=your-domain.com docker compose up -d --build
 ```
 
-Caddy sits in front and handles HTTPS. Open ports 80 and 443 and point the
+Caddy sits in front, handles HTTPS and sets the security headers. That is exactly how planegaze.com runs. Open ports 80 and 443 and point the
 domain at the server first. A `fly.toml` for [Fly.io](https://fly.io) is
 included too; keep it at exactly one machine. Then set `SITE_URL` in
 `src/lib/constants.ts`.

@@ -1,9 +1,13 @@
 import { NextResponse } from 'next/server';
 import { adsbfi } from '@/lib/adsbfi';
+import { limit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(_request: Request, { params }: { params: Promise<{ hex: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ hex: string }> }) {
+  // The page asks every 6 s for the selected aircraft; this leaves room for clicking around.
+  const refused = limit(request, 'aircraft', 40);
+  if (refused) return refused;
   const hex = (await params).hex.toLowerCase();
   if (!/^[0-9a-f]{6}$/.test(hex)) {
     return NextResponse.json({ error: 'Invalid ICAO hex' }, { status: 400 });

@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import type { Taf } from '@/types';
 
+import { limit } from '@/lib/rate-limit';
+
 export const dynamic = 'force-dynamic';
 
 const TTL_MS = 15 * 60_000;
@@ -9,7 +11,9 @@ const cache = new Map<string, { at: number; taf: Taf | null }>();
 const num = (v: unknown) => (typeof v === 'number' ? v : null);
 
 /** Airport forecast (TAF) from the US aviation weather service: free, worldwide, no key. */
-export async function GET(_request: Request, { params }: { params: Promise<{ icao: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ icao: string }> }) {
+  const refused = limit(request, 'taf', 30);
+  if (refused) return refused;
   const icao = (await params).icao.toUpperCase();
   if (!/^[A-Z0-9]{4}$/.test(icao)) {
     return NextResponse.json({ error: 'Invalid ICAO code' }, { status: 400 });

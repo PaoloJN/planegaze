@@ -1,5 +1,18 @@
 # With a domain in SITE_ADDRESS, Caddy fetches and renews the HTTPS certificate itself.
 {$SITE_ADDRESS} {
 	encode zstd gzip
+
+	header {
+		# Browsers remember to use HTTPS for a year.
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		# Other sites may not put this one in a frame.
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# Location is the only device feature the app asks for ("what is above me").
+		Permissions-Policy "geolocation=(self), camera=(), microphone=(), payment=()"
+		-Server
+	}
+
 	reverse_proxy app:3000
 }

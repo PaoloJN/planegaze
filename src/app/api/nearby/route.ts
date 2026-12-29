@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server';
 import { adsbfi } from '@/lib/adsbfi';
+import { limit } from '@/lib/rate-limit';
 import { ingest } from '@/lib/sweep';
 
 export const dynamic = 'force-dynamic';
 
 /** Live aircraft within 250 NM of a point, snapped to a 1° grid so nearby viewers share a cache entry. */
 export async function GET(request: Request) {
+  const refused = limit(request, 'nearby', 40);
+  if (refused) return refused;
   const params = new URL(request.url).searchParams;
   const lat = Number(params.get('lat'));
   const lon = Number(params.get('lon'));
