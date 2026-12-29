@@ -1,0 +1,31 @@
+# Runs Planegaze on a single server (any VPS with Docker), with Caddy in front for
+# HTTPS. Put the keys in a .env file next to this one, then:
+#
+#   SITE_ADDRESS=your-domain.com docker compose up -d --build
+#
+# Without SITE_ADDRESS it serves plain HTTP on port 80, reachable by the server's IP.
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    expose:
+      - '3000'
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - app
+
+volumes:
+  caddy_data:

@@ -21,22 +21,27 @@ const stepContent = [
   {
     title: "Welcome to Planegaze",
     description:
-      "Every aircraft we can hear, live, on a map you can flip between a globe and a flat view. Around twelve thousand at a time.",
+      "Every aircraft we can hear, live, on a map you can flip between a flat view and a globe. Around ten thousand at a time.",
   },
   {
-    title: "Pick an aircraft",
+    title: "Pick an aircraft, then ride along",
     description:
-      "Click any aircraft, or a row in the list on the right, to see its route, altitude, speed, photo and the path it has flown. Star it to keep it in your list.",
+      "Click any aircraft to see its route, height, speed, photo and the path it has flown. Press Cockpit in the bottom bar to see what the pilots see, and Outside to watch it fly over the landscape.",
   },
   {
-    title: "Find what you are looking for",
+    title: "See what is around you",
     description:
-      "Search by callsign, registration, type or country. The list has tabs for military aircraft and emergency squawks worldwide.",
+      "The Overhead tab lists what is flying above you and where in the sky to look. Search any airport for its weather, runways and a live arrivals and departures board.",
+  },
+  {
+    title: "Rewind, and spot the unusual",
+    description:
+      "Replay plays back the last hour of traffic. The Notable tab lists emergencies, rare aircraft, formations, and flights that are holding or went around instead of landing.",
   },
   {
     title: "Change what the map shows",
     description:
-      "The bar at the bottom has Layers for labels, trails, weather radar and day and night, Filters for which aircraft are drawn, and a switch between map and globe.",
+      "Layers has weather radar, winds at cruise height, terrain, airspace and more. Filters narrows which aircraft are drawn. Share copies a link to exactly what you are looking at.",
   },
 ];
 
@@ -59,17 +64,6 @@ export default function SiteOnboarding() {
       return () => clearTimeout(timer);
     }
   }, [isLoading]);
-
-  useEffect(() => {
-    if (step >= totalSteps && open) {
-      const timer = setTimeout(() => {
-        setOpen(false);
-        localStorage.setItem("planegazeOnboardingComplete", "true");
-      }, 200);
-
-      return () => clearTimeout(timer);
-    }
-  }, [step, totalSteps, open]);
 
   const handleContinue = () => {
     if (step < totalSteps) {

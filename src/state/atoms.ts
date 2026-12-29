@@ -21,6 +21,8 @@ export const mapStyleAtom = stored<MapStyleKey>('mapStyle', 'dark');
 export const englishNamesAtom = stored<boolean>('englishNames', true);
 /** Keep the camera on the selected aircraft as it moves. */
 export const followAtom = atom<boolean>(false);
+/** The camera slowly circles the centre of the view, or the globe turns when zoomed out. */
+export const orbitAtom = atom<boolean>(false);
 /** Ride along: the camera sits at the selected aircraft, looking where it is heading. */
 export const cockpitAtom = atom<boolean>(false);
 /** Mountains with real relief, hill shading and 3D buildings. */
@@ -57,6 +59,8 @@ export const hiddenGroupsAtom = atom<Partial<Record<FilterGroup, boolean>>>({});
 // Panels and preferences
 /** Whether the aircraft table on the right is open. */
 export const showListAtom = stored<boolean>('list', true);
+/** On phones the list is a sheet that starts closed, whatever the desktop preference. */
+export const mobileListAtom = atom<boolean>(false);
 export const unitsAtom = stored<Units>('units', 'aviation');
 /** ICAO hex codes the visitor has starred. */
 export const watchlistAtom = stored<string[]>('watchlist', []);

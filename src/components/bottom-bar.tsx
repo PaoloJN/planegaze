@@ -6,12 +6,14 @@ import {
   FilterIcon,
   HistoryIcon,
   HomeIcon,
+  OrbitIcon,
   LayersIcon,
   ListIcon,
   LocateFixedIcon,
   MapIcon,
   MinusIcon,
   PlusIcon,
+  Share2Icon,
   ShuffleIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -30,6 +32,8 @@ import { FILTER_GROUPS, type FilterGroup } from '@/lib/aircraft';
 import { MAP_STYLES, type MapStyleKey } from '@/lib/constants';
 import { mapBus } from '@/lib/map-bus';
 import { requestLocation } from '@/lib/locate';
+import { share } from '@/lib/share';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import type { Units } from '@/lib/units';
 import { cn } from '@/lib/utils';
 import {
@@ -42,10 +46,13 @@ import {
   hiddenGroupsAtom,
   isLoadingAtom,
   mapStyleAtom,
+  mobileListAtom,
+  selectedAirportAtom,
   playbackAtom,
   showTerrainAtom,
   militaryOnlyAtom,
   projectionAtom,
+  orbitAtom,
   selectedPlaneAtom,
   selectRandomPlaneAtom,
   showDayNightAtom,
@@ -113,6 +120,7 @@ export default function BottomBar() {
   const isLoading = useAtomValue(isLoadingAtom);
   const selectedPlane = useAtomValue(selectedPlaneAtom);
   const [showList, setShowList] = useAtom(showListAtom);
+  const [orbit, setOrbit] = useAtom(orbitAtom);
   const [showLabels, setShowLabels] = useAtom(showLabelsAtom);
   const [showTrails, setShowTrails] = useAtom(showTrailsAtom);
   const [showWeather, setShowWeather] = useAtom(showWeatherAtom);
@@ -134,6 +142,10 @@ export default function BottomBar() {
   const [showWinds, setShowWinds] = useAtom(showWindsAtom);
   const [playback, setPlayback] = useAtom(playbackAtom);
   const [cockpit, setCockpit] = useAtom(cockpitAtom);
+  const selectedAirport = useAtomValue(selectedAirportAtom);
+  const [mobileList, setMobileList] = useAtom(mobileListAtom);
+  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  const listOpen = isDesktop ? showList : mobileList;
   const inCockpit = cockpit && Boolean(selectedPlane);
   const selectRandom = useSetAtom(selectRandomPlaneAtom);
   const setUserLocation = useSetAtom(userLocationAtom);
@@ -162,18 +174,19 @@ export default function BottomBar() {
 
   return (
     <>
-      <div className="absolute bottom-4 left-1/2 -translate-x-1/2">
-        <div className="bg-background text-muted-foreground rounded-md border p-2">
+      <div className="pointer-events-none absolute inset-x-4 bottom-4 flex justify-center">
+        {/* On a phone the bar is wider than the screen and scrolls sideways. */}
+        <div className="bg-background text-muted-foreground pointer-events-auto max-w-full rounded-md border p-2 [scrollbar-width:none] max-sm:overflow-x-auto">
           <div className="flex items-center gap-1.5">
             <Button
               variant="outline"
-              aria-pressed={showList}
+              aria-pressed={listOpen}
               title="Show or hide the aircraft list (A)"
-              onClick={() => setShowList(!showList)}
-              className={cn('hidden lg:inline-flex', showList && ON)}
+              onClick={() => (isDesktop ? setShowList(!showList) : setMobileList(!mobileList))}
+              className={cn(listOpen && ON)}
             >
               <ListIcon />
-              List
+              <span className="hidden sm:inline">List</span>
             </Button>
 
             <DropdownMenu>
@@ -400,6 +413,21 @@ export default function BottomBar() {
             <IconAction label="Random aircraft" keys="R" onClick={selectRandom} disabled={isLoading}>
               <ShuffleIcon />
             </IconAction>
+            <IconAction
+              label="Share this view"
+              onClick={() =>
+                share({
+                  hex: selectedPlane,
+                  airport: selectedAirport,
+                  cockpit: inCockpit,
+                  mapStyle,
+                  projection,
+                })
+              }
+              disabled={isLoading}
+            >
+              <Share2Icon />
+            </IconAction>
           </div>
         </div>
       </div>
@@ -410,6 +438,14 @@ export default function BottomBar() {
           <div className="flex items-center gap-2">
             <IconAction label="Whole world" onClick={() => mapBus.goHome?.()}>
               <HomeIcon />
+            </IconAction>
+            <IconAction
+              label={orbit ? 'Stop circling' : 'Circle slowly around this spot'}
+              keys="O"
+              active={orbit}
+              onClick={() => setOrbit(!orbit)}
+            >
+              <OrbitIcon />
             </IconAction>
             <IconAction label="North up, no tilt" onClick={() => mapBus.resetNorth?.()}>
               <CompassIcon />

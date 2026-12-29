@@ -1,10 +1,10 @@
 """Build public/data/airports.json from OurAirports' airports.csv (public domain).
 
-Usage: python3 -I scripts/build-airports.py path/to/airports.csv [path/to/runways.csv]
-Source: https://davidmegginson.github.io/ourairports-data/{airports,runways}.csv
+Usage: python3 -I scripts/build-airports.py airports.csv [runways.csv [airport-frequencies.csv]]
+Source: https://davidmegginson.github.io/ourairports-data/{airports,runways,airport-frequencies}.csv
 
-Keeps large and medium airports that have an IATA code, as compact rows:
-[iata, icao, name, city, countryIso2, lat, lon, elevationFt, size] with size "L" or "M".
+Keeps large, medium and small airports that have an IATA code, as compact rows:
+[iata, icao, name, city, countryIso2, lat, lon, elevationFt, size] with size "L", "M" or "S".
 """
 import csv
 import json
@@ -16,9 +16,10 @@ out = pathlib.Path(__file__).resolve().parent.parent / "public" / "data" / "airp
 
 rows = []
 ident_to_iata = {}
+wiki = {}
 with src.open(newline="", encoding="utf-8") as f:
     for a in csv.DictReader(f):
-        size = {"large_airport": "L", "medium_airport": "M"}.get(a["type"])
+        size = {"large_airport": "L", "medium_airport": "M", "small_airport": "S"}.get(a["type"])
         iata = a["iata_code"].strip()
         if not size or len(iata) != 3 or not iata.isalpha():
             continue
@@ -28,6 +29,9 @@ with src.open(newline="", encoding="utf-8") as f:
             continue
         elev = a["elevation_ft"].strip()
         ident_to_iata[a["ident"].strip()] = iata.upper()
+        link = a["wikipedia_link"].strip()
+        if "en.wikipedia.org/wiki/" in link:
+            wiki[iata.upper()] = link.split("/wiki/", 1)[1].split("#")[0]
         rows.append([
             iata.upper(),
             (a["icao_code"] or a["gps_code"] or a["ident"]).strip().upper(),
@@ -67,3 +71,25 @@ if len(sys.argv) > 2:
     out_rw = out.parent / "runways.json"
     out_rw.write_text(json.dumps(runways, separators=(",", ":")), encoding="utf-8")
     print(sum(len(v) for v in runways.values()), "runways at", len(runways), "airports ->", out_rw, out_rw.stat().st_size, "bytes")
+
+# Radio frequencies and the English Wikipedia article (for a photo), keyed by IATA code:
+# {"w": articleTitle, "f": [[type, description, MHz], ...]}
+if len(sys.argv) > 3:
+    extra = {code: {"w": title} for code, title in wiki.items()}
+    with pathlib.Path(sys.argv[3]).open(newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            iata = ident_to_iata.get(r["airport_ident"].strip())
+            try:
+                mhz = round(float(r["frequency_mhz"]), 3)
+            except ValueError:
+                continue
+            if not iata or not 108 <= mhz <= 137:
+                continue
+            kind = r["type"].strip().upper()
+            desc = r["description"].strip()
+            extra.setdefault(iata, {}).setdefault("f", []).append(
+                [kind, "" if desc.upper() == kind else desc, mhz])
+    out_extra = out.parent / "airport-extra.json"
+    out_extra.write_text(json.dumps(extra, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(sum(1 for v in extra.values() if "f" in v), "airports with frequencies,", len(wiki), "with an article ->",
+          out_extra, out_extra.stat().st_size, "bytes")

@@ -17,9 +17,12 @@ import {
   iconName,
   rasterizeIcon,
 } from '@/lib/aircraft';
-import { DEG, destination } from '@/lib/geo';
+import { arcBehind, DEG, destination, smoothPath } from '@/lib/geo';
 import { mapBus } from '@/lib/map-bus';
 import { windGrid } from '@/lib/winds';
+import { sharedCamera } from '@/lib/share';
+import { Air3dLayer, type Air3dItem } from '@/lib/air3d-layer';
+import { MODEL_SPAN } from '@/lib/aircraft-models';
 import {
   MAP_GLYPHS,
   ESTIMATE_MAX_S,
@@ -45,6 +48,7 @@ import {
   showHeatmapAtom,
   type AltitudeBand,
   followAtom,
+  orbitAtom,
   hiddenGroupsAtom,
   hoveredPlaneAtom,
   isLoadingAtom,
@@ -67,6 +71,8 @@ import {
 } from '@/state/atoms';
 
 const METERS_PER_DEG = 111320;
+/** Trail opacity from the aircraft back to the tail. */
+const TRAIL_FADE = [0.85, 0.5, 0.2];
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 /** Layers this component adds; everything else belongs to the basemap. */
@@ -88,6 +94,7 @@ const OWN_LAYERS = new Set([
   'hillshade',
   'buildings-3d',
   'air3d',
+  'air3d-models',
   'winds',
 ]);
 
@@ -181,57 +188,6 @@ function advance(p: Plane, nowS: number) {
   p.calt = alt;
 }
 
-/** Wingspan in metres, roughly, per icon class; drives the size of the 3D aircraft. */
-const SPAN_M: Record<AircraftClass, number> = {
-  heavy: 68,
-  wide: 60,
-  narrow: 36,
-  regional: 28,
-  bizjet: 20,
-  turboprop: 27,
-  fighter: 12,
-  heli: 14,
-  unknown: 30,
-  light: 11,
-  glider: 16,
-  balloon: 18,
-  ground: 6,
-};
-
-/** Half of a plan-view airliner, nose up, wingspan 1; mirrored to make the outline. */
-const HALF_OUTLINE: [number, number][] = [
-  [0, 0.52],
-  [0.05, 0.38],
-  [0.05, 0.1],
-  [0.5, -0.1],
-  [0.5, -0.18],
-  [0.05, -0.06],
-  [0.04, -0.36],
-  [0.18, -0.46],
-  [0.18, -0.52],
-  [0, -0.47],
-];
-const OUTLINE: [number, number][] = [
-  ...HALF_OUTLINE,
-  ...HALF_OUTLINE.slice(1, -1)
-    .reverse()
-    .map(([x, y]) => [-x, y] as [number, number]),
-];
-
-/** The outline as a ring of [lon, lat], `span` metres wide, pointing along `track`. */
-function outlineRing(lat: number, lon: number, track: number, span: number): [number, number][] {
-  const sin = Math.sin(track * DEG);
-  const cos = Math.cos(track * DEG);
-  const perLon = METERS_PER_DEG * Math.max(Math.cos(lat * DEG), 0.01);
-  const ring = OUTLINE.map(([x, y]): [number, number] => {
-    const east = (x * cos + y * sin) * span;
-    const north = (-x * sin + y * cos) * span;
-    return [lon + east / perLon, lat + north / METERS_PER_DEG];
-  });
-  ring.push(ring[0]);
-  return ring;
-}
-
 /** Keep a line continuous across the antimeridian by letting longitude run past ±180. */
 function unwrap(lon: number, previous: number) {
   while (lon - previous > 180) lon -= 360;
@@ -281,6 +237,7 @@ type MapApi = {
   setTerrain: (on: boolean) => void;
   setWinds: (on: boolean) => void;
   setCockpit: (on: boolean) => void;
+  setOrbit: (on: boolean) => void;
 };
 
 export default function MapView() {
@@ -294,6 +251,7 @@ export default function MapView() {
   const terrainRef = useRef(false);
   const highlightedRef = useRef<string | null>(null);
   const selectedAirportRef = useRef<string | null>(null);
+  const airportShownRef = useRef(false);
   const listOpenRef = useRef(true);
   const settingsRef = useRef({
     colorByAltitude: false,
@@ -310,6 +268,7 @@ export default function MapView() {
   const [isLoading, setIsLoading] = useAtom(isLoadingAtom);
   const [mapFailed, setMapFailed] = useState(false);
   const [follow, setFollow] = useAtom(followAtom);
+  const [orbit, setOrbit] = useAtom(orbitAtom);
   const selectedHex = useAtomValue(selectedPlaneAtom);
   const userLocation = useAtomValue(userLocationAtom);
   const projection = useAtomValue(projectionAtom);
@@ -366,12 +325,16 @@ export default function MapView() {
     // The browser can refuse a WebGL context: graphics acceleration switched off, the
     // GPU process having crashed, or too many contexts open. Say so instead of crashing.
     let map: MapLibreMap;
+    // A shared link can carry the camera it was made from.
+    const start = sharedCamera();
     try {
       map = new maplibregl.Map({
         container: el,
         style: styleFor(initial.current.mapStyle),
-        center: [-35, 38],
-        zoom: 2.3,
+        center: start ? [start.lon, start.lat] : [-35, 38],
+        zoom: start?.zoom ?? 2.3,
+        bearing: start?.bearing ?? 0,
+        pitch: start?.pitch ?? 0,
         minZoom: 1.2,
         maxZoom: 17,
         maxPitch: 85,
@@ -666,7 +629,13 @@ export default function MapView() {
         id: 'airport-all',
         type: 'symbol',
         source: 'airport-all',
-        filter: ['any', ['all', ['get', 'large'], ['>=', ['zoom'], 4.5]], ['>=', ['zoom'], 7]],
+        // Big airports from far out, medium ones closer in, small fields only when near.
+        filter: [
+          'any',
+          ['all', ['get', 'large'], ['>=', ['zoom'], 4.5]],
+          ['all', ['!', ['get', 'small']], ['>=', ['zoom'], 7]],
+          ['>=', ['zoom'], 9],
+        ],
         layout: {
           'icon-image': 'airport-dot',
           'icon-size': ['interpolate', ['linear'], ['zoom'], 4.5, 0.45, 9, 0.8],
@@ -740,7 +709,12 @@ export default function MapView() {
         id: 'trails',
         type: 'line',
         source: 'trails',
-        paint: { 'line-color': ['get', 'c'], 'line-width': 1.2, 'line-opacity': 0.45 },
+        layout: { 'line-cap': 'round' },
+        paint: {
+          'line-color': ['get', 'c'],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 4, 1.2, 9, 2.2],
+          'line-opacity': ['get', 'o'],
+        },
       });
       map.addLayer({
         id: 'route',
@@ -802,7 +776,10 @@ export default function MapView() {
           'circle-stroke-width': 1.5,
         },
       });
-      // Aircraft as slabs at their real height, for tilted views and the cockpit.
+      // Aircraft as 3D models at their real height, for tilted views and the cockpit.
+      // The extrusion layer under them only draws the thin pole down to the ground.
+      models = new Air3dLayer();
+      map.addLayer(models);
       map.addSource('air3d', { type: 'geojson', data: EMPTY });
       map.addLayer({
         id: 'air3d',
@@ -812,7 +789,7 @@ export default function MapView() {
           'fill-extrusion-color': ['get', 'c'],
           'fill-extrusion-base': ['get', 'b'],
           'fill-extrusion-height': ['get', 'h'],
-          'fill-extrusion-opacity': 0.92,
+          'fill-extrusion-opacity': 0.55,
           'fill-extrusion-vertical-gradient': false,
         },
       });
@@ -861,10 +838,13 @@ export default function MapView() {
             features: airports.map((airport) => ({
               type: 'Feature',
               geometry: { type: 'Point', coordinates: [airport.lon, airport.lat] },
-              properties: { code: airport.iata, large: airport.large },
+              properties: { code: airport.iata, large: airport.large, small: airport.small },
             })),
           });
-          api.current?.setAirport(selectedAirportRef.current, false);
+          // An airport link or page opens before the list has loaded: go there once it has.
+          // Later runs are basemap switches, which must not move the camera.
+          api.current?.setAirport(selectedAirportRef.current, !airportShownRef.current);
+          airportShownRef.current = true;
         })
         .catch((error) => console.warn(error));
       loadRunways()
@@ -953,10 +933,12 @@ export default function MapView() {
       if (cells) for (const p of cells.values()) shown.push(p);
 
       const withTrails = settingsRef.current.showTrails && zoom >= 4;
-      // Trails cover more flight time when zoomed out, so a cruising jet's trail stays
-      // about 18 px long on screen at any zoom; slower aircraft get shorter ones.
+      // Trails cover more flight time when zoomed out, so a cruising jet's trail keeps a
+      // steady length on screen; slower aircraft get shorter ones. Icons grow as you zoom
+      // in, so the trail grows too, from 18 px to 170, or it would hide under them.
       const metersPerPixel = 78271.5 / 2 ** zoom;
-      const trailS = (18 * metersPerPixel) / 230;
+      const trailPx = Math.min(170, 18 + Math.max(0, zoom - 5) * 30);
+      const trailS = (trailPx * metersPerPixel) / 230;
 
       const features: GeoJSON.Feature[] = [];
       const trails: GeoJSON.Feature[] = [];
@@ -976,23 +958,21 @@ export default function MapView() {
         });
 
         if (withTrails && !p.ground && p.gs > 30) {
-          const trk = p.ctrack * DEG;
-          const back = p.gs * trailS * Math.cos(p.clat * DEG);
-          const tlat = p.clat - (back * Math.cos(trk)) / METERS_PER_DEG;
-          const tlon =
-            p.clon -
-            (back * Math.sin(trk)) / (METERS_PER_DEG * Math.max(Math.cos(p.clat * DEG), 0.01));
-          trails.push({
-            type: 'Feature',
-            geometry: {
-              type: 'LineString',
-              coordinates: [
-                [tlon, tlat],
-                [p.clon, p.clat],
-              ],
-            },
-            properties: { c: ICON_COLORS[key] },
-          });
+          // Bent into an arc while the aircraft turns, capped so a long trail at a wide
+          // zoom never winds into a spiral. Three pieces, fading towards the tail.
+          const seconds = trailS * Math.cos(p.clat * DEG);
+          let rate = turnRate(p, nowS);
+          if (Math.abs(rate * seconds) > 150) rate = (Math.sign(rate) * 150) / seconds;
+          const steps = Math.abs(rate * seconds) > 4 ? 6 : 3;
+          const path = arcBehind(p.clat, p.clon, p.ctrack, p.gs, rate, seconds, steps);
+          const per = steps / 3;
+          for (let band = 0; band < 3; band++) {
+            trails.push({
+              type: 'Feature',
+              geometry: { type: 'LineString', coordinates: path.slice(band * per, (band + 1) * per + 1) },
+              properties: { c: ICON_COLORS[key], o: TRAIL_FADE[band] },
+            });
+          }
         }
       }
 
@@ -1016,7 +996,8 @@ export default function MapView() {
       rebuildAir3d(shown, selected, zoom);
       rebuildSelection(selected);
 
-      if (selected && followRef.current && !cockpitRef.current && !map.isMoving()) {
+      // While circling, the orbit loop keeps the camera on the aircraft itself.
+      if (selected && followRef.current && !cockpitRef.current && !orbiting && !map.isMoving()) {
         map.easeTo({
           center: [selected.clon, selected.clat],
           duration: interval(),
@@ -1027,15 +1008,55 @@ export default function MapView() {
     }
 
     let air3dShown = false;
+    let models: Air3dLayer | null = null;
+    /** Smoothed bank per aircraft, worked out from how fast its track is turning. */
+    const attitude = new Map<string, { track: number; t: number; rate: number; bank: number }>();
+
+    function attitudeOf(p: Plane) {
+      let a = attitude.get(p.hex);
+      if (!a) {
+        a = { track: p.track, t: p.t, rate: 0, bank: 0 };
+        attitude.set(p.hex, a);
+      }
+      if (p.t > a.t + 0.5) {
+        const turned = ((p.track - a.track + 540) % 360) - 180;
+        // Reports far apart say nothing about how tight the turn was.
+        a.rate = p.t - a.t < 60 ? turned / (p.t - a.t) : 0; // degrees per second
+        a.track = p.track;
+        a.t = p.t;
+      }
+      return a;
+    }
+
+    /** Degrees per second, right positive; zero once the last report is too old to trust. */
+    function turnRate(p: Plane, nowS: number): number {
+      const a = attitudeOf(p);
+      return nowS - a.t > 45 || Math.abs(a.rate) < 0.2 ? 0 : Math.max(-4, Math.min(4, a.rate));
+    }
+
+    function bankOf(p: Plane): number {
+      const a = attitudeOf(p);
+      // A coordinated turn: tan(bank) = speed × turn rate / g.
+      const wanted = p.ground
+        ? 0
+        : Math.max(-35, Math.min(35, Math.atan((p.gs * a.rate * DEG) / 9.81) / DEG));
+      a.bank += (wanted - a.bank) * 0.2;
+      return a.bank;
+    }
+
     /**
      * Flat icons sit on the ground, which reads wrong once the view is tilted. There,
-     * and in the cockpit, each aircraft is also drawn as a slab at its real height on a
-     * thin pole, scaled up so it stays visible at a distance.
+     * and in the cockpit, each aircraft is also drawn as a 3D model at its real height
+     * on a thin pole, scaled up so it stays visible at a distance.
      */
     function rebuildAir3d(shown: Plane[], selected: Plane | undefined, zoom: number) {
       const inCockpit = cockpitRef.current && eye;
       if (!inCockpit && (map.getPitch() < 40 || zoom < 7)) {
-        if (air3dShown) source('air3d')?.setData(EMPTY);
+        if (air3dShown) {
+          source('air3d')?.setData(EMPTY);
+          models?.set([0, 0], []);
+          attitude.clear();
+        }
         air3dShown = false;
         return;
       }
@@ -1044,60 +1065,49 @@ export default function MapView() {
       const fromLat = inCockpit ? eye!.lat : center.lat;
       const fromLon = inCockpit ? eye!.lon : center.lng;
       const perLon = METERS_PER_DEG * Math.max(Math.cos(fromLat * DEG), 0.01);
-      // On the map every model is about 30 px wide; in the cockpit it grows with distance.
-      const mapSpan = (78271.5 / 2 ** zoom) * Math.cos(fromLat * DEG) * 30;
+      // On the map every model is about 34 px wide; in the cockpit it grows with distance.
+      const mapSpan = (78271.5 / 2 ** zoom) * Math.cos(fromLat * DEG) * 34;
 
-      const near: { p: Plane; d: number }[] = [];
+      const near: { p: Plane; d: number; east: number; north: number }[] = [];
       for (const p of shown) {
         if (inCockpit && p === selected) continue;
-        const d = Math.hypot(
-          (unwrap(p.clon, fromLon) - fromLon) * perLon,
-          (p.clat - fromLat) * METERS_PER_DEG
-        );
-        if (inCockpit && d > 250_000) continue;
-        near.push({ p, d });
+        const east = (unwrap(p.clon, fromLon) - fromLon) * perLon;
+        const north = (p.clat - fromLat) * METERS_PER_DEG;
+        const d = Math.hypot(east, north);
+        if (d > 300_000) continue;
+        near.push({ p, d, east, north });
       }
       near.sort((a, b) => a.d - b.d);
 
-      const features: GeoJSON.Feature[] = [];
-      for (const { p, d } of near.slice(0, 300)) {
-        const span = inCockpit
-          ? Math.min(Math.max(SPAN_M[p.cls] * 2, d * 0.022), 6000)
-          : Math.max(SPAN_M[p.cls], mapSpan);
-        // Extrusions stand on the terrain, so take the ground's height back off.
-        const base = p.ground ? 0 : Math.max(p.calt - groundAt(p.clon, p.clat), 20);
+      const items: Air3dItem[] = [];
+      const poles: GeoJSON.Feature[] = [];
+      for (const { p, d, east, north } of near.slice(0, 300)) {
+        const span = MODEL_SPAN[p.cls];
+        const scale = inCockpit
+          ? Math.min(Math.max(1.5, (d * 0.02) / span), 6000 / span)
+          : Math.max(1, mapSpan / span);
+        const ground = groundAt(p.clon, p.clat);
         const color = ICON_COLORS[colorKey(p)];
-        features.push({
-          type: 'Feature',
-          geometry: { type: 'Polygon', coordinates: [outlineRing(p.clat, p.clon, p.ctrack, span)] },
-          properties: { c: color, b: base, h: base + span * 0.1 },
+        // Far aircraft sit lower as the Earth curves away from where we measure from.
+        const drop = (d * d) / (2 * 6_371_000);
+        const up = (p.ground ? ground + 1 : Math.max(p.calt, ground + 15)) - drop;
+        items.push({
+          cls: p.cls,
+          east,
+          north,
+          up,
+          heading: p.ctrack,
+          pitch: p.ground || p.gs < 20 ? 0 : Math.max(-12, Math.min(15, Math.atan2(p.vrate, p.gs) / DEG)),
+          bank: bankOf(p),
+          scale,
+          color,
         });
-        // A tail fin, so the model still reads as an aircraft when seen edge-on.
-        const sin = Math.sin(p.ctrack * DEG);
-        const cos = Math.cos(p.ctrack * DEG);
-        const perLonAt = METERS_PER_DEG * Math.max(Math.cos(p.clat * DEG), 0.01);
-        const fin = (
-          [
-            [-0.025, -0.3],
-            [0.025, -0.3],
-            [0.025, -0.5],
-            [-0.025, -0.5],
-            [-0.025, -0.3],
-          ] as const
-        ).map(([x, y]) => [
-          p.clon + ((x * cos + y * sin) * span) / perLonAt,
-          p.clat + ((-x * sin + y * cos) * span) / METERS_PER_DEG,
-        ]);
-        features.push({
-          type: 'Feature',
-          geometry: { type: 'Polygon', coordinates: [fin] },
-          properties: { c: color, b: base, h: base + span * 0.28 },
-        });
+
         if (!p.ground) {
-          const half = span * 0.012;
+          const half = span * scale * 0.012;
           const dLat = half / METERS_PER_DEG;
           const dLon = half / (METERS_PER_DEG * Math.max(Math.cos(p.clat * DEG), 0.01));
-          features.push({
+          poles.push({
             type: 'Feature',
             geometry: {
               type: 'Polygon',
@@ -1111,12 +1121,32 @@ export default function MapView() {
                 ],
               ],
             },
-            properties: { c: color, b: 0, h: base },
+            // Extrusions stand on the terrain, so take the ground's height back off.
+            properties: { c: color, b: 0, h: Math.max(p.calt - ground, 20) },
           });
         }
       }
-      source('air3d')?.setData({ type: 'FeatureCollection', features });
+
+      // Seen from outside, the aircraft we are riding is drawn too, at its true size.
+      if (inCockpit && look.outside && selected) {
+        items.push({
+          cls: selected.cls,
+          east: 0,
+          north: 0,
+          up: Math.max(selected.ground ? 0 : eye!.alt, groundAt(eye!.lon, eye!.lat) + 2),
+          heading: eye!.heading,
+          pitch: selected.ground ? 0 : Math.max(-12, Math.min(15, Math.atan2(selected.vrate, Math.max(selected.gs, 1)) / DEG)),
+          bank: bankOf(selected),
+          scale: 1,
+          color: '#f4f4f5',
+        });
+      }
+
+      models?.set([fromLon, fromLat], items);
+      source('air3d')?.setData({ type: 'FeatureCollection', features: poles });
     }
+
+    let smoothed: { path: unknown; n: number; features: GeoJSON.Feature[] } = { path: null, n: 0, features: [] };
 
     function rebuildSelection(plane: Plane | undefined) {
       if (!plane) {
@@ -1135,23 +1165,40 @@ export default function MapView() {
 
       // Flown path, one segment per waypoint pair, coloured by the altitude it was flown at.
       const track = flightStore.track;
-      const segments: GeoJSON.Feature[] = [];
+      let segments: GeoJSON.Feature[] = [];
       if (track && track.hex === plane.hex && track.path.length > 0) {
+        const n = track.path.length;
+        // Waypoints with the aircraft's live position on the end, longitudes unwrapped.
+        const points: [number, number][] = [];
         let prevLon = track.path[0][1];
-        let prev: [number, number] = [prevLon, track.path[0][0]];
-        for (let i = 1; i <= track.path.length; i++) {
-          const last = i === track.path.length;
-          const lat = last ? plane.clat : track.path[i][0];
-          const alt = last ? plane.calt : track.path[i][2];
-          prevLon = unwrap(last ? plane.clon : track.path[i][1], prevLon);
-          const next: [number, number] = [prevLon, lat];
-          segments.push({
-            type: 'Feature',
-            geometry: { type: 'LineString', coordinates: [prev, next] },
-            properties: { c: ICON_COLORS[altitudeColorKey(alt)] },
-          });
-          prev = next;
+        for (let i = 0; i <= n; i++) {
+          prevLon = unwrap(i === n ? plane.clon : track.path[i][1], prevLon);
+          points.push([prevLon, i === n ? plane.clat : track.path[i][0]]);
         }
+        const feature = (coordinates: [number, number][], alt: number): GeoJSON.Feature => ({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates },
+          properties: { c: ICON_COLORS[altitudeColorKey(alt)] },
+        });
+        // Corners are rounded. Only the last two segments bend with the moving aircraft,
+        // so the rest is worked out once per track rather than on every frame.
+        const fixed = Math.max(0, n - 2);
+        if (smoothed.path !== track.path || smoothed.n !== n) {
+          smoothed = {
+            path: track.path,
+            n,
+            features: smoothPath(points.slice(0, fixed + 2))
+              .slice(0, fixed)
+              .map((piece, i) => feature(piece, track.path[i + 1][2])),
+          };
+        }
+        const tail = smoothPath(points.slice(Math.max(0, fixed - 1)));
+        segments = smoothed.features.concat(
+          tail.slice(fixed > 0 ? 1 : 0).map((piece, k) => {
+            const i = fixed + k; // segment from waypoint i to i + 1
+            return feature(piece, i + 1 === n ? plane.calt : track.path[i + 1][2]);
+          })
+        );
       }
       source('track')?.setData({ type: 'FeatureCollection', features: segments });
 
@@ -1313,6 +1360,49 @@ export default function MapView() {
     });
     // Dragging the map means the visitor wants to look elsewhere.
     map.on('dragstart', () => setFollow(false));
+
+    // ---- Orbit -------------------------------------------------------------------
+    // Hands-off viewing: far out the globe turns under the camera; closer in, the camera
+    // tilts and circles whatever is at the centre (or the followed aircraft).
+    let orbiting = false;
+    let orbitFrame = 0;
+    let orbitLast = 0;
+    function orbitStep(now: number) {
+      orbitFrame = requestAnimationFrame(orbitStep);
+      const dt = Math.min(0.1, (now - orbitLast) / 1000);
+      orbitLast = now;
+      // A flight to a new selection is under way: let it finish, then carry on.
+      if (map.isEasing()) return;
+      const followed =
+        followRef.current && selectedRef.current ? flightStore.get(selectedRef.current) : undefined;
+      if (!followed && map.getZoom() < 4.5) {
+        const center = map.getCenter();
+        map.jumpTo({ center: [center.lng + 3 * dt, center.lat] });
+        return;
+      }
+      const pitch = map.getPitch();
+      map.jumpTo({
+        bearing: map.getBearing() + 5 * dt,
+        pitch: pitch < 50 ? Math.min(50, pitch + 30 * dt) : pitch,
+        ...(followed ? { center: [followed.clon, followed.clat] as [number, number] } : {}),
+      });
+    }
+    function applyOrbit(on: boolean) {
+      if (on === orbiting) return;
+      orbiting = on;
+      if (orbitFrame) cancelAnimationFrame(orbitFrame);
+      orbitFrame = 0;
+      if (on) {
+        orbitLast = performance.now();
+        orbitFrame = requestAnimationFrame(orbitStep);
+      }
+    }
+    // Touching the map takes the controls back.
+    const stopOrbit = () => {
+      if (orbiting) setOrbit(false);
+    };
+    el.addEventListener('pointerdown', stopOrbit);
+    el.addEventListener('wheel', stopOrbit, { passive: true });
     map.on('moveend', () => {
       const center = map.getCenter();
       flightStore.lensCenter =
@@ -1325,7 +1415,8 @@ export default function MapView() {
     const sidePadding = () =>
       window.innerWidth >= 1024
         ? { left: 360, right: listOpenRef.current ? 460 : 20, top: 70, bottom: 80 }
-        : undefined;
+        : // An object, not undefined: the map reads its fields without checking.
+          { left: 0, right: 0, top: 0, bottom: 0 };
 
     /** Fetch winds for what is in view. Debounced, since every pan would otherwise ask again. */
     function refreshWinds() {
@@ -1394,7 +1485,7 @@ export default function MapView() {
     let eye: { lat: number; lon: number; alt: number; heading: number; at: number } | null = null;
     let before: { zoom: number; pitch: number; bearing: number } | null = null;
     /** Where the head is turned, degrees: yaw right of the nose, and down from straight ahead. */
-    const look = { yaw: 0, down: 0, toYaw: 0, toDown: 0 };
+    const look = { yaw: 0, down: 0, toYaw: 0, toDown: 0, outside: false };
     const setLook = (yaw: number, down: number) => {
       look.toYaw = Math.max(-175, Math.min(175, yaw));
       look.toDown = Math.max(-8, Math.min(70, down));
@@ -1437,6 +1528,29 @@ export default function MapView() {
       look.down += (look.toDown - look.down) * 0.15;
 
       const ground = groundAt(eye.lon, eye.lat);
+
+      if (look.outside) {
+        // Chase view: the camera trails the aircraft and looks at it; dragging orbits.
+        const size = MODEL_SPAN[plane.cls];
+        const back = Math.max(size * 3.2, 40);
+        const planeAlt = Math.max(plane.ground ? 0 : eye.alt, ground + 2);
+        const at = destination(eye.lat, eye.lon, eye.heading + 180 + look.yaw, back);
+        const camAlt = Math.max(planeAlt + back * (0.22 + look.down / 70), groundAt(at.lon, at.lat) + 4);
+        try {
+          map.jumpTo(
+            map.calculateCameraOptionsFromTo(
+              new maplibregl.LngLat(at.lon, at.lat),
+              camAlt,
+              new maplibregl.LngLat(eye.lon, eye.lat),
+              planeAlt
+            )
+          );
+        } catch (error) {
+          console.warn('cockpit:', error);
+        }
+        return;
+      }
+
       const altitude = Math.max(plane.ground ? 0 : eye.alt, ground + 35);
       const height = altitude - ground;
       // Look further ahead the higher we are, without asking for more tilt than the map
@@ -1468,6 +1582,7 @@ export default function MapView() {
         before ??= { zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() };
         eye = null;
         look.yaw = look.down = look.toYaw = look.toDown = 0;
+        look.outside = false;
         // The flat icons and their labels sit on the ground; the 3D aircraft replace them.
         for (const id of ['planes', 'trails', 'selected']) {
           if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
@@ -1477,6 +1592,8 @@ export default function MapView() {
         map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
         // Otherwise the map pins the view's centre to the ground and moves the camera with it.
         map.setCenterClampedToGround(false);
+        // The camera can sit a few dozen metres from its subject, far closer than map zoom allows.
+        map.setMaxZoom(22);
         for (const name of HANDLERS) map[name].disable();
         cockpitFrame = requestAnimationFrame(cockpitStep);
         return;
@@ -1485,6 +1602,7 @@ export default function MapView() {
       cockpitFrame = 0;
       for (const name of HANDLERS) map[name].enable();
       map.setCenterClampedToGround(true);
+      map.setMaxZoom(17);
       for (const id of ['planes', 'trails', 'selected']) {
         if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible');
       }
@@ -1513,6 +1631,7 @@ export default function MapView() {
         if (on) refreshWinds();
       },
       setCockpit: applyCockpit,
+      setOrbit: applyOrbit,
       flyToPlane: (hex) => {
         const plane = flightStore.get(hex);
         if (!plane || cockpitRef.current) return;
@@ -1673,12 +1792,21 @@ export default function MapView() {
     el.addEventListener('dblclick', onDoubleClick);
     mapBus.look = (yaw, down, relative) =>
       relative ? setLook(look.toYaw + yaw, look.toDown + down) : setLook(yaw, down);
+    mapBus.outside = (on) => {
+      look.outside = on;
+      setLook(0, 0);
+      markDirty();
+    };
 
     mapBus.zoomIn = () => map.zoomIn();
     mapBus.zoomOut = () => map.zoomOut();
     mapBus.resetNorth = () => map.easeTo({ bearing: 0, pitch: 0 });
     mapBus.goHome = () => map.flyTo({ center: [-35, 38], zoom: 2.3, bearing: 0, pitch: 0 });
     mapBus.onScreen = () => onScreen;
+    mapBus.getView = () => {
+      const center = map.getCenter();
+      return { lat: center.lat, lon: center.lng, zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+    };
     mapBus.flyTo = (lat, lon, zoom) => map.flyTo({ center: [lon, lat], zoom, duration: 1600 });
 
     // The browser can take the graphics context away mid-session (driver reset, memory
@@ -1721,17 +1849,20 @@ export default function MapView() {
       el.removeEventListener('pointerup', onPointerUp);
       el.removeEventListener('pointercancel', onPointerUp);
       el.removeEventListener('dblclick', onDoubleClick);
-      mapBus.look = undefined;
+      mapBus.look = mapBus.outside = undefined;
+      applyOrbit(false);
+      el.removeEventListener('pointerdown', stopOrbit);
+      el.removeEventListener('wheel', stopOrbit);
       canvasEl.removeEventListener('webglcontextlost', onContextLost);
       canvasEl.removeEventListener('webglcontextrestored', onContextRestored);
       unsubscribe();
       api.current = null;
       mapBus.zoomIn = mapBus.zoomOut = mapBus.resetNorth = undefined;
-      mapBus.goHome = mapBus.onScreen = mapBus.flyTo = undefined;
+      mapBus.goHome = mapBus.onScreen = mapBus.flyTo = mapBus.getView = undefined;
       flightStore.lensCenter = null;
       map.remove();
     };
-  }, [setIsLoading, setSelectedPlane, setHoveredPlane, setFollow, selectAirport]);
+  }, [setIsLoading, setSelectedPlane, setHoveredPlane, setFollow, setOrbit, selectAirport]);
 
   // Selection → camera.
   useEffect(() => {
@@ -1816,6 +1947,12 @@ export default function MapView() {
   useEffect(() => {
     api.current?.setStyle(mapStyle);
   }, [mapStyle]);
+
+  // The cockpit has its own camera, so circling stops when you get in.
+  useEffect(() => {
+    if (orbit && cockpit) setOrbit(false);
+    else api.current?.setOrbit(orbit);
+  }, [orbit, cockpit, setOrbit]);
 
   useEffect(() => {
     api.current?.setEnglishNames(englishNames);

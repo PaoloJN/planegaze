@@ -45,7 +45,9 @@ function airports() {
     const rows = JSON.parse(
       readFileSync(join(process.cwd(), 'public', 'data', 'airports.json'), 'utf8')
     ) as [string, string, string, string, string, number, number, number, string][];
-    for (const [iata, , , , , lat, lon, elevationFt] of rows) {
+    for (const [iata, , , , , lat, lon, elevationFt, size] of rows) {
+      // Small fields are where people practise landings all day; those are not go-arounds.
+      if (size === 'S') continue;
       const key = cellKey(lat, lon);
       const entry: [number, number, number, string] = [lat, lon, elevationFt * 0.3048, iata];
       const cell = grid.get(key);

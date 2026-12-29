@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const data = await adsbfi('/v2/mil', 60_000);
+    const data = await adsbfi('/v2/mil', 60_000, { backup: true });
     ingest({ ...data, ac: data.ac.map((a) => ({ ...a, dbFlags: (a.dbFlags ?? 0) | 1 })) });
     return NextResponse.json(data, {
       headers: { 'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=60' },

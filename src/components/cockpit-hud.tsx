@@ -1,6 +1,8 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
+import { cn } from '@/lib/utils';
 import { XIcon } from 'lucide-react';
 import { useTick } from '@/hooks/use-tick';
 import { flightStore } from '@/lib/flight-store';
@@ -15,6 +17,12 @@ export default function CockpitHud() {
   const hex = useAtomValue(selectedPlaneAtom);
   const units = useAtomValue(unitsAtom);
   useTick(500);
+  const [outside, setOutside] = useState(false);
+  // Every ride starts in the seat.
+  useEffect(() => {
+    setOutside(false);
+    mapBus.outside?.(false);
+  }, [cockpit, hex]);
 
   const plane = flightStore.get(hex);
   if (!cockpit || !plane) return null;
@@ -28,7 +36,7 @@ export default function CockpitHud() {
   ];
 
   return (
-    <div className="absolute top-4 left-1/2 w-[min(600px,calc(100vw-2rem))] -translate-x-1/2">
+    <div className="absolute top-[4.5rem] left-1/2 w-[min(600px,calc(100vw-2rem))] -translate-x-1/2 md:top-4">
       <div className="bg-background text-muted-foreground rounded-md border p-2">
         <div className="flex items-center gap-3 px-2 pt-1">
           <div className="min-w-0 flex-1">
@@ -49,28 +57,48 @@ export default function CockpitHud() {
             className="hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 flex h-9 shrink-0 items-center gap-2 rounded-md border px-3 text-sm font-medium outline-none focus-visible:ring-[3px]"
           >
             <XIcon className="size-3.5" />
-            Leave cockpit
+            <span className="hidden sm:inline">Leave cockpit</span>
+            <span className="sm:hidden">Leave</span>
           </button>
         </div>
-        <div className="mt-2 flex items-center gap-2 px-2 text-xs">
-          <span className="mr-auto truncate">Drag to look around, or use the arrow keys.</span>
+        <div className="mt-2 flex flex-wrap items-center gap-2 px-2 text-xs">
+          <span className="mr-auto hidden truncate sm:inline">Drag to look around.</span>
           {(
             [
-              ['Left window', -90, 6],
+              ['Left', -90, 6],
               ['Ahead', 0, 0],
               ['Down', 0, 45],
-              ['Right window', 90, 6],
+              ['Right', 90, 6],
             ] as const
           ).map(([label, yaw, down]) => (
             <button
               key={label}
               type="button"
-              onClick={() => mapBus.look?.(yaw, down)}
+              onClick={() => {
+                setOutside(false);
+                mapBus.outside?.(false);
+                mapBus.look?.(yaw, down);
+              }}
               className="hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 h-7 shrink-0 rounded-md border px-2 font-medium outline-none focus-visible:ring-[3px]"
             >
               {label}
             </button>
           ))}
+          <button
+            type="button"
+            aria-pressed={outside}
+            title="Watch the aircraft from behind; drag to circle it"
+            onClick={() => {
+              setOutside(!outside);
+              mapBus.outside?.(!outside);
+            }}
+            className={cn(
+              'focus-visible:ring-ring/50 h-7 shrink-0 rounded-md border px-2 font-medium outline-none focus-visible:ring-[3px]',
+              outside ? 'bg-primary text-primary-foreground border-primary' : 'hover:bg-accent hover:text-foreground'
+            )}
+          >
+            Outside
+          </button>
         </div>
         <div className="mt-2 grid grid-cols-4 gap-2">
           {readings.map(([label, value]) => (

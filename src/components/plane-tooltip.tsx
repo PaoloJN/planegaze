@@ -5,6 +5,7 @@ import { useAtomValue } from 'jotai';
 import useMousePosition from '@/hooks/use-mouse-position';
 import { flightStore } from '@/lib/flight-store';
 import { CLASS_LABEL } from '@/lib/aircraft';
+import { airlineOf, typeName } from '@/lib/registry';
 import { fmtAlt, fmtSpeed } from '@/lib/units';
 
 /** Card that follows the cursor over an aircraft. */
@@ -18,6 +19,7 @@ export default function PlaneTooltip() {
   // The selected aircraft already has the whole left panel.
   if (!plane || plane.hex === selected || x === null || y === null) return null;
 
+  const airline = airlineOf(plane.callsign);
   const flipX = typeof window !== 'undefined' && x > window.innerWidth - 260;
   const flipY = typeof window !== 'undefined' && y > window.innerHeight - 190;
 
@@ -36,9 +38,12 @@ export default function PlaneTooltip() {
           </span>
           <span className="font-mono">{plane.hex.toUpperCase()}</span>
         </div>
-        {plane.operator && <div className="mt-0.5 truncate">{plane.operator}</div>}
+        {(airline || plane.operator) && (
+          <div className="mt-0.5 truncate">{airline?.name ?? plane.operator}</div>
+        )}
         <div className="mt-0.5 truncate">
-          {[plane.reg, plane.type, plane.desc].filter(Boolean).join(' · ') || CLASS_LABEL[plane.cls]}
+          {[plane.reg, plane.type, plane.desc ?? typeName(plane.type)].filter(Boolean).join(' · ') ||
+            CLASS_LABEL[plane.cls]}
         </div>
 
         <div className="mt-2.5 grid grid-cols-2 gap-1.5">

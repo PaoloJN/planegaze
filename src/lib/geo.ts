@@ -43,6 +43,87 @@ export function bearingDeg(lat1: number, lon1: number, lat2: number, lon2: numbe
   return (Math.atan2(y, x) / DEG + 360) % 360;
 }
 
+const METERS_PER_DEG = 111_320;
+
+/**
+ * The path an aircraft has just flown, newest point first, as [lon, lat] pairs: a straight
+ * line when it is flying straight, an arc when it is turning (`turnRate` in degrees per
+ * second, positive to the right). Flat-earth maths, which is fine over a few kilometres.
+ */
+export function arcBehind(
+  lat: number,
+  lon: number,
+  track: number,
+  speed: number,
+  turnRate: number,
+  seconds: number,
+  steps: number
+): [number, number][] {
+  const points: [number, number][] = [[lon, lat]];
+  const dt = seconds / steps;
+  const perLon = METERS_PER_DEG * Math.max(Math.cos(lat * DEG), 0.01);
+  let east = 0;
+  let north = 0;
+  for (let i = 0; i < steps; i++) {
+    // Heading it had halfway through this step, going back in time.
+    const heading = (track - turnRate * (i + 0.5) * dt) * DEG;
+    east -= speed * dt * Math.sin(heading);
+    north -= speed * dt * Math.cos(heading);
+    points.push([lon + east / perLon, lat + north / METERS_PER_DEG]);
+  }
+  return points;
+}
+
+/**
+ * Rounds the corners of a path. Returns one list of points per original segment, each
+ * starting and ending on the original waypoints, so segments can still be styled one by
+ * one. Tangents are capped at the shorter neighbouring segment, which keeps sparse
+ * waypoints from throwing loops or overshooting.
+ */
+export function smoothPath(points: [number, number][], subdivisions = 6): [number, number][][] {
+  const n = points.length;
+  if (n < 2) return [];
+  if (n === 2) return [[points[0], points[1]]];
+
+  const length = (i: number) =>
+    Math.hypot(points[i + 1][0] - points[i][0], points[i + 1][1] - points[i][1]);
+  /** Unit direction of travel through waypoint i. */
+  const direction = (i: number): [number, number] => {
+    const a = points[Math.max(i - 1, 0)];
+    const b = points[Math.min(i + 1, n - 1)];
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return d === 0 ? [0, 0] : [(b[0] - a[0]) / d, (b[1] - a[1]) / d];
+  };
+
+  const out: [number, number][][] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = points[i];
+    const p1 = points[i + 1];
+    const len = length(i);
+    const m0 = Math.min(len, i > 0 ? length(i - 1) : len);
+    const m1 = Math.min(len, i < n - 2 ? length(i + 1) : len);
+    const d0 = direction(i);
+    const d1 = direction(i + 1);
+    const segment: [number, number][] = [p0];
+    for (let k = 1; k < subdivisions; k++) {
+      const t = k / subdivisions;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1;
+      const h10 = t3 - 2 * t2 + t;
+      const h01 = -2 * t3 + 3 * t2;
+      const h11 = t3 - t2;
+      segment.push([
+        h00 * p0[0] + h10 * m0 * d0[0] + h01 * p1[0] + h11 * m1 * d1[0],
+        h00 * p0[1] + h10 * m0 * d0[1] + h01 * p1[1] + h11 * m1 * d1[1],
+      ]);
+    }
+    segment.push(p1);
+    out.push(segment);
+  }
+  return out;
+}
+
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 export function compass(deg: number): string {
   return COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];

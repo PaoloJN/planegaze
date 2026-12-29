@@ -73,6 +73,37 @@ const CATEGORY_CLASS: Record<string, AircraftClass> = {
 
 const cache = new Map<string, AircraftClass>();
 
+/** ICAO type code -> [description, layout, wake], once registry.ts has loaded it. */
+let layouts: Record<string, [string, string, string]> | null = null;
+
+export function setTypeLayouts(table: Record<string, [string, string, string]> | null) {
+  layouts = table;
+  cache.clear();
+}
+
+/**
+ * A class from ICAO's own description of a type: "L2J" is a landplane with two jets,
+ * "H1T" a single-turbine helicopter, and the wake category separates big from small.
+ * Covers the couple of thousand types the hand-written rules above do not name.
+ */
+function fromLayout(code: string): AircraftClass | undefined {
+  const row = layouts?.[code];
+  if (!row) return undefined;
+  const [, layout, wake] = row;
+  const kind = layout[0];
+  const engines = layout[1];
+  const power = layout[2];
+  if (kind === 'H' || kind === 'G' || kind === 'T') return 'heli';
+  if (power === 'J') {
+    if (wake === 'J' || (wake === 'H' && engines === '4')) return 'heavy';
+    if (wake === 'H') return 'wide';
+    return wake === 'M' ? 'narrow' : 'bizjet';
+  }
+  if (power === 'T') return 'turboprop';
+  if (power === 'P' || power === 'E') return 'light';
+  return undefined;
+}
+
 export function classify(type: string | undefined, category: string | undefined): AircraftClass {
   const key = `${type ?? ''}|${category ?? ''}`;
   const hit = cache.get(key);
@@ -83,6 +114,7 @@ export function classify(type: string | undefined, category: string | undefined)
     const code = type.toUpperCase();
     cls = TYPE_RULES.find(([rule]) => rule.test(code))?.[1];
   }
+  if (type) cls ??= fromLayout(type.toUpperCase());
   // The category is broadcast by the aircraft itself, so it is a decent fallback.
   cls ??= (category && CATEGORY_CLASS[category]) || (type ? 'light' : 'unknown');
 

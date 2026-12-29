@@ -5,6 +5,7 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { mapBus } from '@/lib/map-bus';
 import {
   cockpitAtom,
+  orbitAtom,
   colorByAltitudeAtom,
   playbackAtom,
   selectedPlaneAtom,
@@ -38,6 +39,7 @@ export default function KeyboardShortcuts() {
   const selectRandom = useSetAtom(selectRandomPlaneAtom);
   const selectAirport = useSetAtom(selectAirportAtom);
   const setCockpit = useSetAtom(cockpitAtom);
+  const setOrbit = useSetAtom(orbitAtom);
   const setPlayback = useSetAtom(playbackAtom);
   const hasSelection = Boolean(useAtomValue(selectedPlaneAtom));
 
@@ -108,6 +110,9 @@ export default function KeyboardShortcuts() {
         case 'r':
           selectRandom();
           break;
+        case 'o':
+          setOrbit(flip);
+          break;
         case '+':
         case '=':
           mapBus.zoomIn?.();
@@ -124,6 +129,7 @@ export default function KeyboardShortcuts() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    setOrbit,
     setSelected,
     setLabels,
     setTrails,

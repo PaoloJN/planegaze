@@ -1,7 +1,7 @@
 import type { AirportInfo } from '@/lib/airports';
 import { distanceKm } from '@/lib/geo';
 
-/** LiveATC has no API and forbids playing its streams elsewhere, so we open its own page. */
+/** The airport's page on LiveATC: every channel it has, and where the audio credit links. */
 export function radioUrl(icao: string): string {
   return `https://www.liveatc.net/search/?icao=${encodeURIComponent(icao)}`;
 }

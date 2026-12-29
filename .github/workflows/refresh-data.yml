@@ -1,0 +1,38 @@
+name: Refresh bundled data
+
+# Rebuilds the airport and aircraft data from their open sources once a week and
+# opens a pull request when anything changed.
+
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download sources
+        run: |
+          mkdir -p "$RUNNER_TEMP/oa" "$RUNNER_TEMP/mic"
+          for f in airports runways airport-frequencies; do
+            curl -fsSL -o "$RUNNER_TEMP/oa/$f.csv" "https://davidmegginson.github.io/ourairports-data/$f.csv"
+          done
+          curl -fsSL -o "$RUNNER_TEMP/mic/db.zip" https://github.com/Mictronics/aircraft-database/raw/main/indexedDB.zip
+          unzip -q "$RUNNER_TEMP/mic/db.zip" -d "$RUNNER_TEMP/mic/db"
+      - name: Rebuild
+        run: |
+          python3 -I scripts/build-airports.py "$RUNNER_TEMP/oa/airports.csv" "$RUNNER_TEMP/oa/runways.csv" "$RUNNER_TEMP/oa/airport-frequencies.csv"
+          python3 -I scripts/build-aircraft-db.py "$RUNNER_TEMP/mic/db"
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: data-refresh
+          title: Refresh airport and aircraft data
+          commit-message: Refresh airport and aircraft data
+          body: Weekly rebuild of `public/data` from OurAirports and the Mictronics aircraft database.
+          add-paths: public/data

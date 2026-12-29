@@ -646,7 +646,7 @@
 /* Sits above the status bar */
 .maplibregl-ctrl-bottom-right {
   bottom: 30px !important;
-  right: 216px !important;
+  right: 260px !important;
 }
 .maplibregl-ctrl-attrib {
   background: rgb(16 16 16 / 0.75) !important;
@@ -679,8 +679,17 @@
   font-size: 10px;
   text-align: center;
 }
-@media (max-width: 767px) {
+/* Below this width the toolbar and the camera buttons leave no room for it. */
+@media (max-width: 1535px) {
   .maplibregl-ctrl-scale {
     display: none;
+  }
+}
+
+/* On phones the toolbar spans the bottom, so the attribution moves above it. */
+@media (max-width: 767px) {
+  .maplibregl-ctrl-bottom-right {
+    right: 16px !important;
+    bottom: 76px !important;
   }
 }

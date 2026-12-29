@@ -51,6 +51,7 @@ import {
 import { flightStore } from '@/lib/flight-store';
 import { CLASS_LABEL } from '@/lib/aircraft';
 import { flagEmoji } from '@/lib/flags';
+import { airlineOf, typeName } from '@/lib/registry';
 import { mapBus } from '@/lib/map-bus';
 import { useAirports } from '@/lib/airports';
 import { openRadio, radioAirport, radioUrl } from '@/lib/radio';
@@ -329,6 +330,7 @@ function FlightCard({ hex }: { hex: string }) {
   const squawkMeaning = EMERGENCY_SQUAWKS[plane.squawk];
   const state = status(plane);
   const flag = flagEmoji(plane.country);
+  const airline = airlineOf(plane.callsign);
 
   return (
     <>
@@ -410,8 +412,10 @@ function FlightCard({ hex }: { hex: string }) {
           )}
 
           <div className="text-xs leading-relaxed">
-            <div className="text-foreground">{route?.airline || plane.operator || 'Operator unknown'}</div>
-            <div>{plane.desc ?? plane.type ?? CLASS_LABEL[plane.cls]}</div>
+            <div className="text-foreground">
+              {route?.airline || airline?.name || plane.operator || 'Operator unknown'}
+            </div>
+            <div>{plane.desc ?? typeName(plane.type) ?? plane.type ?? CLASS_LABEL[plane.cls]}</div>
           </div>
 
           {plane.estimated && (
@@ -522,7 +526,18 @@ function FlightCard({ hex }: { hex: string }) {
             <Detail label="Class" value={CLASS_LABEL[plane.cls]} />
             <Detail label="Registration" value={plane.reg ?? '—'} />
             {plane.year && <Detail label="Built" value={plane.year} />}
-            {plane.country && <Detail label="Registered in" value={plane.country} />}
+            {plane.country && (
+              <Detail label="Registered in" value={`${flag} ${plane.country}`.trim()} />
+            )}
+            {airline && (
+              <Detail
+                label="Airline"
+                value={`${flagEmoji(airline.country)} ${airline.name} (${airline.code})`.trim()}
+              />
+            )}
+            {airline?.radio && (
+              <Detail label="On the radio" value={`"${airline.radio} ${airline.flight}"`} />
+            )}
           </dl>
 
           <div>

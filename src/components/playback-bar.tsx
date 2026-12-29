@@ -205,7 +205,7 @@ export default function PlaybackBar() {
               className="accent-foreground mt-1.5 block h-1.5 w-full cursor-pointer"
             />
           </div>
-          <div className="flex shrink-0 rounded-md border p-0.5" role="group" aria-label="Playback speed">
+          <div className="hidden shrink-0 rounded-md border p-0.5 sm:flex" role="group" aria-label="Playback speed">
             {SPEEDS.map((s) => (
               <button
                 key={s}

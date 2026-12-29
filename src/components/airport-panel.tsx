@@ -3,12 +3,23 @@
 import { useMemo, useState } from 'react';
 import useSWR from 'swr';
 import { useAtomValue, useSetAtom } from 'jotai';
-import { ClipboardListIcon, RadioIcon, XIcon } from 'lucide-react';
+import { ClipboardListIcon, InfoIcon, XIcon } from 'lucide-react';
+import { useMediaQuery } from '@/hooks/use-media-query';
+import { Button } from '@/components/ui/button';
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerTrigger } from '@/components/ui/drawer';
 import AirportBoard from '@/components/airport-board';
-import { openRadio, radioUrl } from '@/lib/radio';
+import AtcPlayer from '@/components/atc-player';
 import { useTick } from '@/hooks/use-tick';
-import { airportsByCode, runwayWind, useAirports, useRunways } from '@/lib/airports';
+import {
+  airportsByCode,
+  runwayWind,
+  useAirportExtra,
+  useAirports,
+  useRunways,
+  type AirportExtra,
+} from '@/lib/airports';
 import { isoFlag } from '@/lib/flags';
+import { airlineName } from '@/lib/registry';
 import { flightStore } from '@/lib/flight-store';
 import { bearingDeg, distanceKm } from '@/lib/geo';
 import { fmtAlt, type Units } from '@/lib/units';
@@ -21,7 +32,7 @@ import {
   setSelectedPlaneAtom,
   unitsAtom,
 } from '@/state/atoms';
-import type { Metar, Plane } from '@/types';
+import type { Metar, Plane, Taf, TafPeriod } from '@/types';
 
 const NEAR_KM = 90;
 const GROUND_KM = 8;
@@ -209,6 +220,213 @@ function Weather({ icao, units }: { icao: string; units: Units }) {
   );
 }
 
+async function fetchTaf(icao: string): Promise<Taf | null> {
+  const res = await fetch(`/api/taf/${icao}`);
+  if (!res.ok) throw new Error(`taf: HTTP ${res.status}`);
+  return (await res.json()).taf;
+}
+
+/** The same four flying-weather grades a report carries, worked out for a forecast period. */
+function grade(period: TafPeriod): string | null {
+  const ceiling = period.clouds.find((c) => c.cover === 'BKN' || c.cover === 'OVC')?.baseFt ?? null;
+  const vis = period.visibility === null ? null : parseFloat(period.visibility);
+  if (ceiling === null && (vis === null || Number.isNaN(vis)) && period.clouds.length === 0) return null;
+  const c = ceiling ?? Infinity;
+  const v = vis === null || Number.isNaN(vis) ? Infinity : vis;
+  if (c < 500 || v < 1) return 'LIFR';
+  if (c < 1000 || v < 3) return 'IFR';
+  if (c <= 3000 || v <= 5) return 'MVFR';
+  return 'VFR';
+}
+
+const hour = (s: number) =>
+  new Date(s * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+function periodText(period: TafPeriod, units: Units): string {
+  const metric = units === 'metric';
+  const parts: string[] = [];
+  if (period.windKt !== null) {
+    const speed = (kt: number) => (metric ? Math.round(kt * 1.852) : kt);
+    parts.push(
+      period.windKt < 1
+        ? 'Calm'
+        : `${period.windDir === null ? 'Variable' : `${String(period.windDir).padStart(3, '0')}°`} ${speed(period.windKt)}${
+            period.gustKt ? ` gusting ${speed(period.gustKt)}` : ''
+          } ${metric ? 'km/h' : 'kt'}`
+    );
+  }
+  if (period.weather) parts.push(period.weather);
+  const ceiling = period.clouds.find((c) => c.cover === 'BKN' || c.cover === 'OVC') ?? period.clouds[0];
+  if (ceiling) {
+    parts.push(
+      `${CLOUD[ceiling.cover] ?? ceiling.cover}${
+        ceiling.baseFt === null ? '' : ` at ${fmtAlt(ceiling.baseFt * 0.3048, units)}`
+      }`
+    );
+  }
+  const miles = period.visibility && !period.visibility.includes('+') ? parseFloat(period.visibility) : NaN;
+  if (!Number.isNaN(miles)) {
+    const shown = metric ? miles * 1.609 : miles;
+    parts.push(`${shown < 10 ? Math.round(shown * 10) / 10 : Math.round(shown)} ${metric ? 'km' : 'mi'} visibility`);
+  }
+  return parts.join(', ') || 'No change given';
+}
+
+/** What the airport's own forecasters expect over the next day or so. */
+function Forecast({ icao, units }: { icao: string; units: Units }) {
+  const { data: taf, error, isLoading } = useSWR(['taf', icao], () => fetchTaf(icao), {
+    refreshInterval: 15 * 60_000,
+    revalidateOnFocus: false,
+  });
+
+  if (isLoading) return <div className="px-4 py-1.5 text-xs">Loading the forecast…</div>;
+  const nowS = Date.now() / 1000;
+  const periods = (taf?.periods ?? []).filter((p) => p.to > nowS).slice(0, 8);
+  if (error || !taf || periods.length === 0) {
+    return <div className="px-4 py-1.5 text-xs">This airport does not publish a forecast.</div>;
+  }
+
+  return (
+    <div className="px-4">
+      <div className="space-y-2">
+        {periods.map((period, i) => {
+          const tone = CATEGORY[grade(period) ?? '']?.tone;
+          const passing =
+            period.change === 'TEMPO' || period.change === 'PROB' || period.probability !== null;
+          const lead = period.probability
+            ? `${period.probability}% chance`
+            : period.change === 'TEMPO'
+              ? 'At times'
+              : period.change === 'BECMG'
+                ? 'Becoming'
+                : null;
+          return (
+            <div key={i} className={cn('flex gap-2 text-xs', passing && 'pl-3')}>
+              <span
+                className={cn('mt-1 size-2 shrink-0 rounded-full', tone ?? 'bg-muted-foreground/40')}
+              />
+              <div className="min-w-0">
+                <div className="tabular-nums">
+                  {period.from <= nowS ? 'Now' : hour(period.from)} to {hour(period.to)}
+                  {lead && <span className="ml-1.5">· {lead}</span>}
+                </div>
+                <div className="text-foreground leading-snug">{periodText(period, units)}</div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-2 text-xs">Times are in your time zone.</div>
+      <div className="mt-2 font-mono text-[0.6875rem] leading-relaxed break-words select-text">
+        {taf.raw}
+      </div>
+    </div>
+  );
+}
+
+const FREQUENCY: Record<string, string> = {
+  TWR: 'Tower',
+  GND: 'Ground',
+  APP: 'Approach',
+  DEP: 'Departure',
+  ARR: 'Arrival',
+  DIR: 'Director',
+  ATIS: 'Recorded airport information',
+  CLD: 'Clearance delivery',
+  CTAF: 'Common traffic frequency',
+  UNIC: 'Unicom',
+  AFIS: 'Flight information',
+  CNTR: 'Area control',
+  ACC: 'Area control',
+  'A/D': 'Approach and departure',
+  FSS: 'Flight service',
+  ASOS: 'Automated weather',
+  AWOS: 'Automated weather',
+  RDO: 'Radio',
+  INFO: 'Information',
+  RDR: 'Radar',
+  OPS: 'Operations',
+};
+/** The order someone listening along would want them in. */
+const FREQUENCY_ORDER = ['ATIS', 'CLD', 'GND', 'TWR', 'DEP', 'APP', 'ARR', 'DIR', 'A/D', 'CNTR', 'ACC'];
+
+/** Published voice frequencies. Reference only: nothing here plays audio. */
+function Frequencies({ extra }: { extra: AirportExtra | undefined }) {
+  const rows = [...(extra?.f ?? [])].sort((a, b) => {
+    const rank = (type: string) => {
+      const i = FREQUENCY_ORDER.indexOf(type);
+      return i < 0 ? FREQUENCY_ORDER.length : i;
+    };
+    return rank(a[0]) - rank(b[0]) || a[2] - b[2];
+  });
+  if (rows.length === 0) return <div className="px-4 py-1.5 text-xs">No frequencies are listed.</div>;
+
+  return (
+    <dl className="px-4 text-xs">
+      {rows.slice(0, 16).map(([type, description, mhz], i) => (
+        <div
+          key={`${type}-${mhz}-${i}`}
+          className="border-muted flex min-h-8 items-center justify-between gap-3 border-b last:border-none"
+        >
+          <dt className="min-w-0 truncate" title={description || undefined}>
+            {FREQUENCY[type] || description || type}
+            {FREQUENCY[type] && description && (
+              <span className="text-muted-foreground/70 ml-1.5 lowercase">{description}</span>
+            )}
+          </dt>
+          <dd className="text-foreground shrink-0 font-mono tabular-nums">{mhz.toFixed(3)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+interface WikiSummary {
+  thumbnail?: { source: string; width: number; height: number };
+  content_urls?: { desktop?: { page?: string } };
+}
+
+/** The lead photo of the airport's Wikipedia article, when it has one that is a photo. */
+function Photo({ title, name }: { title: string; name: string }) {
+  const { data } = useSWR(
+    ['wiki', title],
+    async () => {
+      const res = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${title}`);
+      if (!res.ok) throw new Error(`wikipedia: HTTP ${res.status}`);
+      return (await res.json()) as WikiSummary;
+    },
+    { revalidateOnFocus: false, shouldRetryOnError: false }
+  );
+  const [failed, setFailed] = useState(false);
+
+  const src = data?.thumbnail?.source;
+  // Many articles lead with the airport's logo or a diagram; those make poor banners.
+  if (!src || failed || /logo|diagram|\.svg/i.test(src) || data!.thumbnail!.width < data!.thumbnail!.height) {
+    return null;
+  }
+
+  return (
+    <div className="relative h-24 shrink-0 overflow-hidden border-b">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={name}
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="size-full object-cover"
+      />
+      <a
+        href={data?.content_urls?.desktop?.page ?? `https://en.wikipedia.org/wiki/${title}`}
+        target="_blank"
+        rel="noreferrer"
+        className="absolute right-1.5 bottom-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[0.625rem] text-white hover:bg-black/80"
+      >
+        Photo: Wikipedia
+      </a>
+    </div>
+  );
+}
+
 /** Each runway with today's wind on it, and which end that wind favours. */
 function Runways({ code, icao }: { code: string; icao: string }) {
   const runways = useRunways(code);
@@ -273,7 +491,9 @@ function Bars({ rows, empty }: { rows: [label: string, count: number][]; empty: 
     <div className="space-y-1.5 px-4">
       {rows.map(([label, count]) => (
         <div key={label} className="flex items-center gap-2 text-xs">
-          <span className="w-24 shrink-0 truncate">{label}</span>
+          <span className="w-24 shrink-0 truncate" title={label}>
+            {label}
+          </span>
           <div className="bg-muted h-1.5 flex-1 overflow-hidden rounded-full">
             <div
               className="bg-foreground h-full rounded-full"
@@ -313,8 +533,18 @@ export default function AirportPanel() {
   useAirports(); // re-render once the airport list has loaded
   const now = useTick(2000);
   const [boardOpen, setBoardOpen] = useState(false);
+  // On a narrow window the card is a pull-up sheet behind a button. Someone who arrived
+  // on an airport's own page or link came for that card, so it starts open for them.
+  const [sheetOpen, setSheetOpen] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      (window.location.pathname.startsWith('/airport/') ||
+        new URLSearchParams(window.location.search).has('airport'))
+  );
+  const isDesktop = useMediaQuery('(min-width: 768px)');
 
   const airport = code ? airportsByCode.get(code) : undefined;
+  const extra = useAirportExtra(airport?.iata);
 
   const traffic = useMemo(() => {
     const inbound: Nearby[] = [];
@@ -370,9 +600,14 @@ export default function AirportPanel() {
 
   if (!airport || selectedHex) return null;
 
-  return (
-    <div className="pointer-events-none absolute top-20 bottom-20 left-4 hidden w-[340px] flex-col justify-start md:flex">
-      <div className="bg-background text-muted-foreground pointer-events-auto flex max-h-full flex-col overflow-hidden rounded-md border">
+  const card = (
+      <div
+        className={cn(
+          'bg-background text-muted-foreground pointer-events-auto flex max-h-full flex-col overflow-hidden',
+          isDesktop && 'rounded-md border'
+        )}
+      >
+        {extra?.w && <Photo key={extra.w} title={extra.w} name={airport.name} />}
         <div className="shrink-0 px-4 pt-4 pb-3">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -416,19 +651,7 @@ export default function AirportPanel() {
             Elevation {fmtAlt(airport.elevationFt * 0.3048, units)}. Counts are aircraft within{' '}
             {NEAR_KM} km, judged by where they are heading.
           </div>
-          <a
-            href={radioUrl(airport.icao)}
-            target="_blank"
-            rel="noreferrer"
-            title="Opens this airport's live radio on LiveATC in a small window beside the map"
-            onClick={(event) => {
-              if (openRadio(airport.icao)) event.preventDefault();
-            }}
-            className="text-foreground hover:bg-accent focus-visible:ring-ring/50 mt-3 flex h-9 items-center justify-center gap-2 rounded-md border text-xs font-medium outline-none focus-visible:ring-[3px]"
-          >
-            <RadioIcon className="size-4" />
-            Listen to air traffic control
-          </a>
+          <AtcPlayer key={airport.icao} airport={airport} extra={extra} />
           <button
             type="button"
             onClick={() => setBoardOpen(true)}
@@ -453,8 +676,14 @@ export default function AirportPanel() {
           <Block title="Weather">
             <Weather icao={airport.icao} units={units} />
           </Block>
+          <Block title="Forecast">
+            <Forecast icao={airport.icao} units={units} />
+          </Block>
           <Block title="Runways and today's wind">
             <Runways code={airport.iata} icao={airport.icao} />
+          </Block>
+          <Block title="Radio frequencies (MHz)">
+            <Frequencies extra={extra} />
           </Block>
           <Block title={`In the air within ${NEAR_KM} km, by height above the airport`}>
             <Bars rows={traffic.bands as [string, number][]} empty="No aircraft nearby." />
@@ -462,8 +691,11 @@ export default function AirportPanel() {
           <Block title="Most common aircraft types nearby">
             <Bars rows={traffic.types} empty="No typed aircraft nearby." />
           </Block>
-          <Block title="Busiest operators nearby, by callsign code">
-            <Bars rows={traffic.operators} empty="No airline flights nearby." />
+          <Block title="Busiest airlines nearby">
+            <Bars
+              rows={traffic.operators.map(([code, n]) => [airlineName(code), n])}
+              empty="No airline flights nearby."
+            />
           </Block>
           <Section
             title="Arriving"
@@ -484,6 +716,34 @@ export default function AirportPanel() {
             detail={(p) => (p.gs > 2 ? 'taxiing' : 'parked')}
           />
         </div>
+      </div>
+  );
+
+  if (isDesktop) {
+    return (
+      <div className="pointer-events-none absolute top-20 bottom-20 left-4 flex w-[340px] flex-col justify-start">
+        {card}
+      </div>
+    );
+  }
+
+  return (
+    <div className="absolute bottom-[4.5rem] left-4">
+      <div className="bg-background text-muted-foreground rounded-md border p-2">
+        <Drawer open={sheetOpen} onOpenChange={setSheetOpen}>
+          <DrawerTrigger asChild>
+            <Button variant="outline">
+              <InfoIcon className="size-4" />
+              {airport.iata} details
+            </Button>
+          </DrawerTrigger>
+          <DrawerContent>
+            <DrawerHeader className="hidden">
+              <DrawerTitle>{airport.name}</DrawerTitle>
+            </DrawerHeader>
+            <div className="flex max-h-[72vh] flex-col overflow-hidden">{card}</div>
+          </DrawerContent>
+        </Drawer>
       </div>
     </div>
   );

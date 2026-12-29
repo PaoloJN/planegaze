@@ -9,6 +9,7 @@ import AircraftTable from '@/components/aircraft-table';
 import AltitudeLegend from '@/components/altitude-legend';
 import FlightInformation from '@/components/flight-information';
 import AirportPanel from '@/components/airport-panel';
+import { AtcNowPlaying } from '@/components/atc-player';
 import FlightFeed from '@/components/flight-feed';
 import SiteOnboarding from '@/components/site-onboarding';
 import KeyboardShortcuts from '@/components/keyboard-shortcuts';
@@ -31,6 +32,7 @@ export default function UIOverlay() {
       <AltitudeLegend />
       {!cockpit && <FlightInformation />}
       {!cockpit && <AirportPanel />}
+      <AtcNowPlaying />
       <CockpitHud />
       <PlaybackBar />
       <SiteOnboarding />

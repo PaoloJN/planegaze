@@ -1,0 +1,5 @@
+# With a domain in SITE_ADDRESS, Caddy fetches and renews the HTTPS certificate itself.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

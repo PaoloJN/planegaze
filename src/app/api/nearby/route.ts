@@ -22,7 +22,9 @@ export async function GET(request: Request) {
   }
 
   try {
-    const data = await adsbfi(`/v3/lat/${Math.round(lat)}/lon/${Math.round(lon)}/dist/250`, 5_000);
+    const data = await adsbfi(`/v3/lat/${Math.round(lat)}/lon/${Math.round(lon)}/dist/250`, 5_000, {
+      backup: true,
+    });
     ingest(data);
     return NextResponse.json(data, {
       headers: { 'Cache-Control': 'public, s-maxage=4, stale-while-revalidate=10' },

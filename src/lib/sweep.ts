@@ -1,4 +1,5 @@
 import { adsbfi, adsbfiBusy } from '@/lib/adsbfi';
+import { countryOfHex, lookupAircraft } from '@/lib/aircraft-db';
 import { ESTIMATE_MAX_S } from '@/lib/constants';
 import { destination } from '@/lib/geo';
 import type { AdsbAircraft, AdsbPayload, FlightRow, FlightsPayload } from '@/types';
@@ -232,8 +233,43 @@ export function compose(snapshot: FlightsPayload | null): FlightsPayload {
   }
 
   estimate(byHex, nowS);
+  enrich(byHex, countries);
 
   return { time: Math.round(nowS), ttl: 20, countries, ac: [...byHex.values()] };
+}
+
+/**
+ * Fill in what the feeds left out from our own registry: type and registration (OpenSky
+ * never sends them, and adsb.fi only when its database knows the aircraft), and the
+ * country for aircraft only adsb.fi reported, from the address block.
+ */
+function enrich(byHex: Map<string, FlightRow>, countries: string[]) {
+  const countryIndex = new Map(countries.map((name, i) => [name, i]));
+  for (const [hex, row] of byHex) {
+    const country = countries[row[2]] ? '' : countryOfHex(hex);
+    const known = row[12] && row[13] ? null : lookupAircraft(hex);
+    if (!country && !known) continue;
+
+    // Rows from the cached OpenSky snapshot are shared between requests: copy, never edit.
+    const next = [...row] as FlightRow;
+    if (country) {
+      let ci = countryIndex.get(country);
+      if (ci === undefined) {
+        ci = countries.push(country) - 1;
+        countryIndex.set(country, ci);
+      }
+      next[2] = ci;
+    }
+    if (known) {
+      next[12] = row[12] || known.type;
+      next[13] = row[13] || known.reg;
+      next[14] = row[14] || known.mil ? 1 : 0;
+      next[15] = row[15] ?? '';
+      next[16] = row[16] ?? 0;
+      next[17] = row[17] || known.year;
+    }
+    byHex.set(hex, next);
+  }
 }
 
 /** In level flight, high and fast: the phase where projecting ahead is a fair guess. */

@@ -10,7 +10,7 @@ type AirportRow = [
   lat: number,
   lon: number,
   elevationFt: number,
-  size: 'L' | 'M',
+  size: 'L' | 'M' | 'S',
 ];
 
 export interface AirportInfo {
@@ -24,13 +24,15 @@ export interface AirportInfo {
   lon: number;
   elevationFt: number;
   large: boolean;
+  /** A small field: general aviation, little or no airline service. */
+  small: boolean;
 }
 
 export const airportsByCode = new Map<string, AirportInfo>();
 let list: AirportInfo[] = [];
 let loading: Promise<AirportInfo[]> | null = null;
 
-/** Fetched once, on first use. Large and medium airports with an IATA code (about 4,500). */
+/** Fetched once, on first use. Every airport with an IATA code that is not closed (about 8,800). */
 export function loadAirports(): Promise<AirportInfo[]> {
   loading ??= fetch('/data/airports.json')
     .then((res) => {
@@ -48,6 +50,7 @@ export function loadAirports(): Promise<AirportInfo[]> {
         lon,
         elevationFt,
         large: size === 'L',
+        small: size === 'S',
       }));
       for (const airport of list) airportsByCode.set(airport.iata, airport);
       return list;
@@ -88,7 +91,7 @@ export function searchAirports(airports: AirportInfo[], query: string, limit: nu
     else if (iata.startsWith(q) || icao.startsWith(q)) score = 60;
     else if (city.startsWith(q)) score = 50;
     else if (airport.name.toLowerCase().includes(q) || city.includes(q)) score = 20;
-    if (score) scored.push({ airport, score: score + (airport.large ? 5 : 0) });
+    if (score) scored.push({ airport, score: score + (airport.large ? 5 : airport.small ? -3 : 0) });
   }
   return scored
     .sort((a, b) => b.score - a.score)
@@ -188,4 +191,46 @@ export function runwayWind(runway: Runway, windDir: number, windKt: number): Run
     headwindKt: Math.abs(along),
     crosswindKt: Math.abs(windKt * Math.sin(angle)),
   };
+}
+
+// ---- Radio frequencies and photo ---------------------------------------------
+
+export interface AirportExtra {
+  /** English Wikipedia article title, used to find a photo. */
+  w?: string;
+  /** [type, description, MHz], e.g. ["TWR", "KENNEDY TWR", 119.1]. */
+  f?: [type: string, description: string, mhz: number][];
+}
+
+let extra: Record<string, AirportExtra> | null = null;
+let extraLoading: Promise<Record<string, AirportExtra>> | null = null;
+
+/** Fetched once, the first time an airport is opened (about 520 kB before compression). */
+function loadAirportExtra(): Promise<Record<string, AirportExtra>> {
+  extraLoading ??= fetch('/data/airport-extra.json')
+    .then((res) => {
+      if (!res.ok) throw new Error(`airport extras: HTTP ${res.status}`);
+      return res.json() as Promise<Record<string, AirportExtra>>;
+    })
+    .then((data) => (extra = data))
+    .catch((error) => {
+      extraLoading = null;
+      throw error;
+    });
+  return extraLoading;
+}
+
+export function useAirportExtra(code: string | undefined): AirportExtra | undefined {
+  const [, setLoaded] = useState(extra !== null);
+  useEffect(() => {
+    if (!code) return;
+    let alive = true;
+    loadAirportExtra()
+      .then(() => alive && setLoaded(true))
+      .catch((error) => console.warn(error));
+    return () => {
+      alive = false;
+    };
+  }, [code]);
+  return code ? extra?.[code] : undefined;
 }

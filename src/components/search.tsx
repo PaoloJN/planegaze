@@ -5,8 +5,10 @@ import { useAtomValue, useSetAtom } from 'jotai';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { Check, PlaneIcon, SearchIcon, TowerControlIcon } from 'lucide-react';
+import { Check, MapPinIcon, PlaneIcon, SearchIcon, TowerControlIcon } from 'lucide-react';
 import { flightStore } from '@/lib/flight-store';
+import { mapBus } from '@/lib/map-bus';
+import { searchPlaces, type Place } from '@/lib/places';
 import { airportsByCode, searchAirports, useAirports, type AirportInfo } from '@/lib/airports';
 import type { Plane } from '@/types';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -28,7 +30,10 @@ import {
   CommandList,
 } from '@/components/ui/command';
 
-type Item = { kind: 'airport'; airport: AirportInfo } | { kind: 'plane'; plane: Plane };
+type Item =
+  | { kind: 'airport'; airport: AirportInfo }
+  | { kind: 'place'; place: Place }
+  | { kind: 'plane'; plane: Plane };
 
 export default function Search() {
   const parentRef = useRef<HTMLDivElement>(null);
@@ -45,6 +50,7 @@ export default function Search() {
 
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [places, setPlaces] = useState<{ query: string; found: Place[] }>({ query: '', found: [] });
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [isKeyboardNavActive, setIsKeyboardNavActive] = useState(false);
 
@@ -57,6 +63,11 @@ export default function Search() {
 
     // Airports first: there are at most a handful, and a three-letter code usually means one.
     const out: Item[] = searchAirports(airports, q, 6).map((airport) => ({ kind: 'airport', airport }));
+    // Towns and cities, once the lookup for exactly this text has come back. They go
+    // after the two best airports, so neither kind pushes the other off the first screen.
+    if (places.query === q) {
+      out.splice(2, 0, ...places.found.slice(0, 3).map((place): Item => ({ kind: 'place', place })));
+    }
     for (const plane of planes) {
       if (
         plane.callsign.toLowerCase().includes(q) ||
@@ -70,7 +81,23 @@ export default function Search() {
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, listVersion, airports]);
+  }, [search, listVersion, airports, places]);
+
+  // Place names are looked up as you type, after a short pause.
+  useEffect(() => {
+    const q = search.trim().toLowerCase();
+    if (!open || !q) return;
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      searchPlaces(q, abort.signal)
+        .then((found) => setPlaces({ query: q, found }))
+        .catch(() => undefined);
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [search, open]);
 
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -103,7 +130,12 @@ export default function Search() {
   const choose = (item: Item | undefined) => {
     if (!item) return;
     if (item.kind === 'airport') selectAirport(item.airport.iata);
-    else setSelectedPlane(item.plane.hex);
+    else if (item.kind === 'place') {
+      // A place is somewhere to look, not something to select.
+      setSelectedPlane(undefined);
+      selectAirport(null);
+      mapBus.flyTo?.(item.place.lat, item.place.lon, item.place.zoom);
+    } else setSelectedPlane(item.plane.hex);
     setOpen(false);
   };
 
@@ -163,7 +195,7 @@ export default function Search() {
                   </span>
                 ) : (
                   <span className="text-muted-foreground truncate font-normal">
-                    Search flights, aircraft or airports...
+                    Search flights, airports or places...
                   </span>
                 )}
                 <kbd className="text-muted-foreground/70 ml-auto hidden h-5 items-center rounded border px-1 font-mono text-[0.625rem] font-medium sm:inline-flex">
@@ -180,7 +212,7 @@ export default function Search() {
             <Command shouldFilter={false} onKeyDown={handleKeyDown}>
               <div className="relative">
                 <CommandInput
-                  placeholder="Callsign, registration, type, country or airport"
+                  placeholder="Callsign, registration, type, airport or place"
                   className="h-9"
                   value={search}
                   onValueChange={(value) => {
@@ -191,7 +223,7 @@ export default function Search() {
               </div>
 
               <CommandList className="overflow-hidden">
-                <CommandEmpty>Nothing matches that. Try a callsign, a registration or an airport code.</CommandEmpty>
+                <CommandEmpty>Nothing matches that. Try a callsign, a registration, an airport code or a city.</CommandEmpty>
                 <CommandGroup>
                   <div ref={parentRef} className="relative max-h-[300px] overflow-y-auto">
                     <div
@@ -204,10 +236,16 @@ export default function Search() {
                         const item = items[virtualRow.index];
                         if (!item) return null;
                         const isAirport = item.kind === 'airport';
-                        const key = isAirport ? `apt-${item.airport.iata}` : item.plane.hex;
-                        const active = isAirport
-                          ? selectedAirportCode === item.airport.iata
-                          : selectedHex === item.plane.hex;
+                        const key =
+                          item.kind === 'airport'
+                            ? `apt-${item.airport.iata}`
+                            : item.kind === 'place'
+                              ? `place-${item.place.id}`
+                              : item.plane.hex;
+                        const active =
+                          item.kind === 'airport'
+                            ? selectedAirportCode === item.airport.iata
+                            : item.kind === 'plane' && selectedHex === item.plane.hex;
 
                         return (
                           <CommandItem
@@ -232,10 +270,19 @@ export default function Search() {
                               <Check className="mr-2 h-4 w-4" />
                             ) : isAirport ? (
                               <TowerControlIcon className="text-muted-foreground mr-2 h-4 w-4" />
+                            ) : item.kind === 'place' ? (
+                              <MapPinIcon className="text-muted-foreground mr-2 h-4 w-4" />
                             ) : (
                               <PlaneIcon className="text-muted-foreground mr-2 h-4 w-4" />
                             )}
-                            {isAirport ? (
+                            {item.kind === 'place' ? (
+                              <div className="flex min-w-0 flex-col">
+                                <span className="truncate font-medium">{item.place.name}</span>
+                                <span className="text-muted-foreground truncate text-xs">
+                                  {item.place.region}
+                                </span>
+                              </div>
+                            ) : item.kind === 'airport' ? (
                               <div className="flex min-w-0 flex-col">
                                 <span className="truncate font-medium">
                                   {item.airport.iata}

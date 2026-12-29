@@ -6,6 +6,8 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { BellIcon, BellRingIcon, LocateFixedIcon, SearchIcon, StarIcon, XIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTick } from '@/hooks/use-tick';
+import { useMediaQuery } from '@/hooks/use-media-query';
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '@/components/ui/drawer';
 import { flagEmoji } from '@/lib/flags';
 import { flightStore } from '@/lib/flight-store';
 import { findNotable } from '@/lib/notable';
@@ -19,6 +21,7 @@ import {
   alertsAtom,
   highlightedPlaneAtom,
   isLoadingAtom,
+  mobileListAtom,
   selectedPlaneAtom,
   setSelectedPlaneAtom,
   showListAtom,
@@ -78,7 +81,15 @@ export default function AircraftTable() {
   const units = useAtomValue(unitsAtom);
   const [alerts, setAlerts] = useAtom(alertsAtom);
   const [userLocation, setUserLocation] = useAtom(userLocationAtom);
+  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  const [mobileList, setMobileList] = useAtom(mobileListAtom);
   const [tab, setTab] = useState<Tab>('view');
+
+  // On a phone the sheet covers the map, so picking an aircraft puts it away.
+  const pick = (hex: string) => {
+    setSelectedPlane(hex);
+    setMobileList(false);
+  };
 
   const toggleAlerts = () => {
     if (alerts) {
@@ -105,7 +116,7 @@ export default function AircraftTable() {
     { key: 'type', label: 'Type', className: 'min-w-[44px]' },
     { key: 'alt', label: `Alt. ${altUnit(units)}`, className: 'w-[68px] text-right', numeric: true },
     { key: 'gs', label: `Spd. ${speedUnit(units)}`, className: 'w-[66px] text-right', numeric: true },
-    { key: 'track', label: 'Trk.', className: 'w-[44px] text-right', numeric: true },
+    { key: 'track', label: 'Trk.', className: 'w-[44px] text-right max-sm:hidden', numeric: true },
     { key: 'squawk', label: 'Sqk.', className: 'w-[44px] text-right' },
   ];
 
@@ -171,7 +182,7 @@ export default function AircraftTable() {
     overscan: 12,
   });
 
-  if (isLoading || !showList) return null;
+  if (isLoading || (isDesktop ? !showList : !mobileList)) return null;
 
   const nowS = now / 1000;
   const starred = new Set(watchlist);
@@ -183,9 +194,13 @@ export default function AircraftTable() {
     { key: 'watch', label: 'Starred' },
   ];
 
-  return (
-    <div className="absolute top-20 right-4 bottom-20 hidden w-[430px] min-[1360px]:top-4 lg:block">
-      <div className="bg-background text-muted-foreground flex h-full flex-col overflow-hidden rounded-md border">
+  const card = (
+      <div
+        className={cn(
+          'bg-background text-muted-foreground flex h-full flex-col overflow-hidden',
+          isDesktop && 'rounded-md border'
+        )}
+      >
         <div className="flex items-center gap-1.5 px-4 pt-3">
           <div className="min-w-0 flex-1">
             <div className="text-foreground text-sm leading-none font-semibold">Aircraft</div>
@@ -225,7 +240,7 @@ export default function AircraftTable() {
             type="button"
             aria-label="Close the aircraft list"
             title="Close the aircraft list (A)"
-            onClick={() => setShowList(false)}
+            onClick={() => (isDesktop ? setShowList(false) : setMobileList(false))}
             className="hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 -mr-1.5 flex size-8 items-center justify-center rounded-md outline-none focus-visible:ring-[3px]"
           >
             <XIcon className="size-4" />
@@ -282,7 +297,7 @@ export default function AircraftTable() {
                   <button
                     key={plane.hex}
                     type="button"
-                    onClick={() => setSelectedPlane(plane.hex)}
+                    onClick={() => pick(plane.hex)}
                     onMouseEnter={() => setHighlighted(plane.hex)}
                     className={cn(
                       'hover:bg-accent focus-visible:bg-accent border-border/60 flex h-11 w-full items-center gap-3 border-b px-4 text-left text-xs tabular-nums outline-none',
@@ -320,7 +335,7 @@ export default function AircraftTable() {
                     <button
                       key={plane.hex}
                       type="button"
-                      onClick={() => setSelectedPlane(plane.hex)}
+                      onClick={() => pick(plane.hex)}
                       onMouseEnter={() => setHighlighted(plane.hex)}
                       className={cn(
                         'hover:bg-accent focus-visible:bg-accent flex h-8 w-full items-center gap-3 px-4 text-left text-xs outline-none',
@@ -392,7 +407,7 @@ export default function AircraftTable() {
                   <button
                     key={p.hex}
                     type="button"
-                    onClick={() => setSelectedPlane(p.hex)}
+                    onClick={() => pick(p.hex)}
                     onMouseEnter={() => setHighlighted(p.hex)}
                     className={cn(
                       'hover:bg-accent focus-visible:bg-accent absolute top-0 left-0 flex w-full items-center border-b border-border/60 px-4 text-left text-xs tabular-nums outline-none',
@@ -431,7 +446,7 @@ export default function AircraftTable() {
                       )}
                     </span>
                     <span className="w-[66px] shrink-0 text-right">{speedValue(p.gs, units)}</span>
-                    <span className="w-[44px] shrink-0 text-right">{Math.round(p.track)}°</span>
+                    <span className="w-[44px] shrink-0 text-right max-sm:hidden">{Math.round(p.track)}°</span>
                     <span
                       className={cn('w-[44px] shrink-0 text-right', p.emergency && 'text-red-500')}
                     >
@@ -463,6 +478,22 @@ export default function AircraftTable() {
           ))}
         </div>
       </div>
-    </div>
+  );
+
+  if (isDesktop) {
+    return (
+      <div className="absolute top-20 right-4 bottom-20 w-[430px] min-[1360px]:top-4">{card}</div>
+    );
+  }
+
+  return (
+    <Drawer open={mobileList} onOpenChange={setMobileList}>
+      <DrawerContent>
+        <DrawerHeader className="hidden">
+          <DrawerTitle>Aircraft</DrawerTitle>
+        </DrawerHeader>
+        <div className="h-[72vh]">{card}</div>
+      </DrawerContent>
+    </Drawer>
   );
 }

@@ -6,6 +6,10 @@ import { toast } from 'sonner';
 import { flightStore } from '@/lib/flight-store';
 import {
   alertsAtom,
+  cockpitAtom,
+  mapStyleAtom,
+  projectionAtom,
+  selectAirportAtom,
   playbackAtom,
   userLocationAtom,
   selectedPlaneAtom,
@@ -14,9 +18,10 @@ import {
   storeVersionAtom,
   watchlistAtom,
 } from '@/state/atoms';
-import { EMERGENCY_SQUAWKS } from '@/lib/constants';
+import { EMERGENCY_SQUAWKS, MAP_STYLES, type MapStyleKey } from '@/lib/constants';
 import { distanceKm } from '@/lib/geo';
 import { RARE_TYPES } from '@/lib/notable';
+import { loadRegistry } from '@/lib/registry';
 import { findOverhead } from '@/lib/overhead';
 import type { AdsbPayload, Airport, FlightsPayload, TrackPoint } from '@/types';
 
@@ -46,6 +51,10 @@ export default function FlightFeed() {
   const setVersion = useSetAtom(storeVersionAtom);
   const setStats = useSetAtom(statsAtom);
   const setSelectedPlane = useSetAtom(setSelectedPlaneAtom);
+  const setCockpit = useSetAtom(cockpitAtom);
+  const setMapStyle = useSetAtom(mapStyleAtom);
+  const setProjection = useSetAtom(projectionAtom);
+  const selectAirport = useSetAtom(selectAirportAtom);
   const warned = useRef(false);
   const alerts = useAtomValue(alertsAtom);
   const watchlist = useAtomValue(watchlistAtom);
@@ -57,6 +66,14 @@ export default function FlightFeed() {
     alertsRef.current = alerts;
     watchlistRef.current = watchlist;
   }, [alerts, watchlist]);
+
+  // Airline and aircraft type names: not needed for the first paint, so fetched after it.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadRegistry().catch((error) => console.warn(error));
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Store → React, at most twice a second.
   useEffect(() => {
@@ -242,21 +259,47 @@ export default function FlightFeed() {
   useEffect(() => {
     if (!linked.current) {
       linked.current = true;
-      const hex = new URLSearchParams(window.location.search).get('icao')?.toLowerCase();
+      // A shared link: the map it was made on, then the aircraft, airport or camera.
+      const params = new URLSearchParams(window.location.search);
+      const style = params.get('map');
+      if (style && style in MAP_STYLES) setMapStyle(style as MapStyleKey);
+      const proj = params.get('proj');
+      if (proj === '2d' || proj === '3d') setProjection(proj);
+      // An airport page (/airport/JFK) opens on its airport, like a shared airport link.
+      const airport = (
+        params.get('airport') ?? /^\/airport\/([A-Za-z]{3})\/?$/.exec(window.location.pathname)?.[1]
+      )?.toUpperCase();
+      if (airport && /^[A-Z0-9]{3,4}$/.test(airport)) selectAirport(airport);
+
+      const hex = params.get('icao')?.toLowerCase();
+      const cockpit = params.get('view') === 'cockpit';
       if (hex && /^[0-9a-f]{6}$/.test(hex)) {
+        // The military list can arrive before the worldwide feed, so the first update
+        // may not hold the aircraft yet: keep looking for a while before giving up.
+        const giveUp = setTimeout(() => unsubscribe(), 30_000);
         const unsubscribe = flightStore.subscribe(() => {
-          if (flightStore.planes.length === 0) return;
+          if (!flightStore.get(hex)) return;
+          clearTimeout(giveUp);
           unsubscribe();
-          if (flightStore.get(hex)) setSelectedPlane(hex);
+          setSelectedPlane(hex);
+          if (cockpit) setCockpit(true);
         });
         return;
       }
     }
     const url = new URL(window.location.href);
-    if (selectedHex) url.searchParams.set('icao', selectedHex);
-    else url.searchParams.delete('icao');
+    if (selectedHex) {
+      url.searchParams.set('icao', selectedHex);
+      // Selecting an aircraft leaves the airport page behind, and its title with it.
+      if (url.pathname !== '/') {
+        url.pathname = '/';
+        document.title = 'Planegaze — live 3D flight tracker';
+      }
+    } else url.searchParams.delete('icao');
+    // One-time instructions from a shared link; they would go stale as you move around.
+    for (const key of ['at', 'view', 'airport', 'map', 'proj']) url.searchParams.delete(key);
     window.history.replaceState(null, '', url);
-  }, [selectedHex, setSelectedPlane]);
+  }, [selectedHex, setSelectedPlane, setCockpit, setMapStyle, setProjection, selectAirport]);
 
   // Selected aircraft: flown track and route once, live state every few seconds.
   useEffect(() => {

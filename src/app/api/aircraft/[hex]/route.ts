@@ -10,7 +10,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ hex
   }
 
   try {
-    const data = await adsbfi(`/v2/hex/${hex}`, 5_000);
+    const data = await adsbfi(`/v2/hex/${hex}`, 5_000, { backup: true });
     return NextResponse.json(data, {
       headers: { 'Cache-Control': 'public, s-maxage=4, stale-while-revalidate=10' },
     });

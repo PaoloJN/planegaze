@@ -167,6 +167,28 @@ export interface Metar {
   category: string | null;
 }
 
+export interface TafPeriod {
+  /** Epoch seconds. */
+  from: number;
+  to: number;
+  /** FM, BECMG, TEMPO or PROB; null for the opening period. */
+  change: string | null;
+  probability: number | null;
+  windDir: number | null;
+  windKt: number | null;
+  gustKt: number | null;
+  visibility: string | null;
+  weather: string | null;
+  clouds: { cover: string; baseFt: number | null }[];
+}
+
+export interface Taf {
+  raw: string;
+  /** Epoch seconds. */
+  issued: number;
+  periods: TafPeriod[];
+}
+
 export type TrackPoint = [lat: number, lon: number, alt: number];
 
 export interface SkyStats {
