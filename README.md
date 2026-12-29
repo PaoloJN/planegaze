@@ -16,7 +16,12 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/flight.webp" alt="A selected American Airlines 787 on approach to Philadelphia, with its photo, route and live figures on the left, thousands of aircraft over the US east coast, and the sortable aircraft list on the right" width="820">
+  <img src="docs/media/airport.webp" alt="New York JFK seen at an angle, with 3D aircraft arriving and departing, the airport card open on the left with its radio player and weather, and the sortable aircraft list on the right" width="820">
+</p>
+
+<p align="center">
+  <img src="docs/media/cockpit.webp" alt="Outside view of an Airbus A321 flying over mountain ridges, with its altitude, speed, heading and climb shown above" width="405">
+  <img src="docs/media/flight.webp" alt="A selected United 777 arriving in Washington from London, with its route and live figures, and thousands of aircraft over the US east coast" width="405">
 </p>
 
 ---
