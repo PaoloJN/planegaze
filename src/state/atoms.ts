@@ -15,8 +15,8 @@ export const isFullscreenAtom = atom<boolean>(false);
 const stored = <T,>(key: string, initial: T) => atomWithStorage<T>(`planegaze:${key}`, initial);
 
 // Map
-export const projectionAtom = stored<Projection>('projection', '3d');
-export const mapStyleAtom = stored<MapStyleKey>('mapStyle', 'dark');
+export const projectionAtom = stored<Projection>('projection', '2d');
+export const mapStyleAtom = stored<MapStyleKey>('mapStyle', 'satellite');
 /** Show place names in English instead of doubled up with the local script. */
 export const englishNamesAtom = stored<boolean>('englishNames', true);
 /** Keep the camera on the selected aircraft as it moves. */

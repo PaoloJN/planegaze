@@ -82,6 +82,8 @@ The **Overhead** tab (`src/lib/overhead.ts`) lists aircraft above the visitor's 
 
 **Place search** (`src/lib/places.ts`): Open-Meteo geocoding from the browser, debounced, and only for text that looks like a place name (letters only), so callsigns and registrations are never sent. Choosing a place just flies there.
 
+**First view** (`startView()` in `share.ts`): a first visit opens on the flat map with satellite imagery, zoomed in and tilted over busy airspace near the visitor, picked from the browser's time zone (no location request). A shared camera link wins over it; the home button still goes to the whole world.
+
 The overlay talks to the map only through atoms and `src/lib/map-bus.ts` (zoom, reset north).
 
 ### Overlay

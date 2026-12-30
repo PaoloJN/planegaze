@@ -20,7 +20,7 @@ import {
 import { arcBehind, DEG, destination, smoothPath } from '@/lib/geo';
 import { mapBus } from '@/lib/map-bus';
 import { windGrid } from '@/lib/winds';
-import { sharedCamera } from '@/lib/share';
+import { sharedCamera, startView } from '@/lib/share';
 import { Air3dLayer, type Air3dItem } from '@/lib/air3d-layer';
 import { MODEL_SPAN } from '@/lib/aircraft-models';
 import {
@@ -326,15 +326,15 @@ export default function MapView() {
     // GPU process having crashed, or too many contexts open. Say so instead of crashing.
     let map: MapLibreMap;
     // A shared link can carry the camera it was made from.
-    const start = sharedCamera();
+    const start = sharedCamera() ?? startView();
     try {
       map = new maplibregl.Map({
         container: el,
         style: styleFor(initial.current.mapStyle),
-        center: start ? [start.lon, start.lat] : [-35, 38],
-        zoom: start?.zoom ?? 2.3,
-        bearing: start?.bearing ?? 0,
-        pitch: start?.pitch ?? 0,
+        center: [start.lon, start.lat],
+        zoom: start.zoom,
+        bearing: start.bearing,
+        pitch: start.pitch,
         minZoom: 1.2,
         maxZoom: 17,
         maxPitch: 85,

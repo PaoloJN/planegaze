@@ -64,3 +64,52 @@ export function sharedCamera(): { lat: number; lon: number; zoom: number; bearin
   if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
   return { lat, lon, zoom: Math.min(Math.max(zoom, 1.2), 17), bearing, pitch: Math.min(Math.max(pitch, 0), 85) };
 }
+
+/** Busy airspace to open on, by the first part of the visitor's time zone. */
+const START_VIEWS: Record<string, [lat: number, lon: number]> = {
+  America: [40.68, -73.85], // New York
+  Europe: [51.42, -0.3], // London
+  Asia: [35.6, 139.9], // Tokyo
+  Australia: [-33.9, 151.2], // Sydney
+  Pacific: [-33.9, 151.2],
+  Africa: [30.1, 31.4], // Cairo
+};
+/** Time zones whose nearest busy airspace is not their continent's default. */
+const START_ZONES: Record<string, [lat: number, lon: number]> = {
+  'America/Los_Angeles': [33.95, -118.3],
+  'America/Vancouver': [33.95, -118.3],
+  'America/Phoenix': [33.95, -118.3],
+  'America/Denver': [39.8, -104.8],
+  'America/Chicago': [41.9, -87.8],
+  'America/Mexico_City': [19.4, -99.1],
+  'America/Sao_Paulo': [-23.5, -46.6],
+  'America/Argentina/Buenos_Aires': [-34.7, -58.5],
+  'America/Bogota': [4.7, -74.1],
+  'America/Lima': [-12.0, -77.1],
+  'Asia/Dubai': [25.2, 55.3],
+  'Asia/Riyadh': [25.2, 55.3],
+  'Asia/Kolkata': [28.6, 77.1],
+  'Asia/Calcutta': [28.6, 77.1],
+  'Asia/Singapore': [1.35, 103.9],
+  'Asia/Bangkok': [13.7, 100.7],
+  'Asia/Hong_Kong': [22.3, 113.9],
+  'Asia/Shanghai': [31.2, 121.5],
+  'Asia/Seoul': [37.5, 126.6],
+  'Africa/Johannesburg': [-26.1, 28.2],
+};
+
+/**
+ * The view a first visit opens on: close in and tilted over busy airspace near the
+ * visitor, guessed from the time zone (no location request), so the map starts full
+ * of labelled, moving aircraft instead of a distant globe.
+ */
+export function startView(): { lat: number; lon: number; zoom: number; bearing: number; pitch: number } {
+  let zone = '';
+  try {
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
+  } catch {
+    // Keep the default.
+  }
+  const [lat, lon] = START_ZONES[zone] ?? START_VIEWS[zone.split('/')[0]] ?? START_VIEWS.America;
+  return { lat, lon, zoom: 8.2, bearing: 0, pitch: 45 };
+}
